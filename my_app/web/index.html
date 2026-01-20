@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base href="/">
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="description" content="My App">
+
+  <style>
+    /* Принудительно устанавливаем системные шрифты */
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: Arial, Helvetica, sans-serif;
+    }
+
+    #flutter_target {
+      width: 100%;
+      height: 100%;
+    }
+
+    .loading {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      text-align: center;
+      color: #333;
+    }
+  </style>
+
+  <title>My App</title>
+</head>
+<body>
+<div id="flutter_target">
+  <div class="loading">
+    <p>Загрузка приложения...</p>
+  </div>
+</div>
+
+<script>
+  console.log('🚀 Starting Flutter Web app...');
+
+  function initFlutter() {
+    if (window._flutter && window._flutter.loader) {
+      console.log('✅ Flutter loader found');
+
+      window._flutter.loader.load({
+        onEntrypointLoaded: async function(engineInitializer) {
+          console.log('🎯 Flutter engine loaded, initializing...');
+          try {
+            const appRunner = await engineInitializer.initializeEngine();
+            console.log('⚙️ Engine initialized, running app...');
+            document.querySelector('.loading').style.display = 'none';
+            await appRunner.runApp();
+            console.log('🎉 Application is running successfully!');
+          } catch (error) {
+            console.error('❌ Engine initialization failed:', error);
+            document.querySelector('.loading').innerHTML =
+              '<p style="color: red;">Ошибка загрузки приложения<br>Попробуйте обновить страницу (F5)</p>';
+          }
+        }
+      }).catch(function(error) {
+        console.error('❌ Failed to load Flutter:', error);
+        document.querySelector('.loading').innerHTML =
+          '<p style="color: red;">Ошибка загрузки Flutter</p>';
+      });
+    } else {
+      console.log('⏳ Waiting for Flutter loader...');
+      setTimeout(initFlutter, 100);
+    }
+  }
+
+  window.addEventListener('load', initFlutter);
+</script>
+
+<script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
