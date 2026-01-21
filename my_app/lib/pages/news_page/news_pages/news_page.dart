@@ -5,12 +5,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
-import 'package:my_app/pages/news_page/trendingSidebar/trendingSidebar.dart';
 import 'package:provider/provider.dart';
+import '../../../core/utils/screen_constants.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/news_providers/news_provider.dart';
-import '../../router.dart';
 import '../fixed_news_cards/fixed_news_card.dart';
+import '../trendingSidebar/trendingSidebar.dart';
 
 class NewsPage extends StatefulWidget {
   final VoidCallback onLogout;
@@ -43,10 +43,8 @@ class _NewsPageState extends State<NewsPage>
   String? _selectedImagePath;
   Timer? _autoRefreshTimer;
   late AnimationController _expandAnimationController;
-  late Animation<double> _expandAnimation;
-
-  // 🎯 КАТЕГОРИИ - iOS СТИЛЬ
-  int _currentCategoryIndex = 0;
+  late Animation<double> _expandAnimation;/ 🎯 КАТЕГОРИИ
+  iint _currentCategoryIndex = 0;
   final List<String> _categories = ['Лента', 'Репосты', 'Подписки', 'Избранное'];
   final List<IconData> _categoryIcons = [
     CupertinoIcons.news,
@@ -111,12 +109,10 @@ class _NewsPageState extends State<NewsPage>
 
     try {
       if (authProvider.isAuthenticated) {
-        // Используем безопасный метод без notifyListeners
         await _safeGetProfile(authProvider);
       } else {
         final isAuthenticated = await authProvider.checkAuth();
         if (isAuthenticated && mounted) {
-          // Используем безопасный метод без notifyListeners
           await _safeGetProfile(authProvider);
         }
       }
@@ -138,13 +134,11 @@ class _NewsPageState extends State<NewsPage>
     }
   }
 
-  // 🎯 БЕЗОПАСНОЕ ПОЛУЧЕНИЕ ПРОФИЛЯ (без notifyListeners во время сборки)
+  // 🎯 БЕЗОПАСНОЕ ПОЛУЧЕНИЕ ПРОФИЛЯ
   Future<void> _safeGetProfile(AuthProvider authProvider) async {
     try {
-      // Используем силентную версию или просто получаем данные
       final profileResult = await authProvider.getProfile();
       if (profileResult['success'] == true) {
-        // Данные уже сохранены в authProvider
         if (kDebugMode) {
           print('📋 Профиль получен успешно (тихая загрузка)');
         }
@@ -197,122 +191,478 @@ class _NewsPageState extends State<NewsPage>
     }
   }
 
-  // 🎯 ФОРМА СОЗДАНИЯ ПОСТА - iOS СТИЛЬ
-  Widget _buildCreatePostForm() {
+  // 🎯 КАТЕГОРИИ В СТИЛЕ APPLE (НАД ФОРМОЙ СОЗДАНИЯ ПОСТА)
+  Widget _buildCategories() {
+    final isMobile = ScreenConstants.isMobile(context);
+    final isDesktop = ScreenConstants.isDesktop(context);
+
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.symmetric(
+        horizontal: isMobile ? 16.0 : 0.0,
+        vertical: 8.0,
+      ),
+      child: Container(
+        constraints: BoxConstraints(
+          maxWidth: ScreenConstants.maxFeedWidth,
+        ),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: List.generate(_categories.length, (index) {
+              final isActive = _currentCategoryIndex == index;
+              return Padding(
+                padding: EdgeInsets.only(right: 12.0),
+                child: CupertinoButton(
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    setState(() {
+                      _currentCategoryIndex = index;
+                    });
+                    _collapseForm();
+                  },
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 16.0,
+                    vertical: 8.0,
+                  ),
+                  borderRadius: BorderRadius.circular(20.0),
+                  color: isActive
+                      ? _categoryColors[index]
+                      : CupertinoDynamicColor.resolve(
+                    CupertinoColors.secondarySystemBackground,
+                    context,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        _categoryIcons[index],
+                        size: 14.0,
+                        color: isActive
+                            ? CupertinoColors.white
+                            : CupertinoDynamicColor.resolve(
+                          CupertinoColors.secondaryLabel,
+                          context,
+                        ),
+                      ),
+                      SizedBox(width: 6.0),
+                      Text(
+                        _categories[index],
+                        style: TextStyle(
+                          fontSize: 13.0,
+                          fontWeight: FontWeight.w500,
+                          color: isActive
+                              ? CupertinoColors.white
+                              : CupertinoDynamicColor.resolve(
+                            CupertinoColors.label,
+                            context,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // 🎯 КНОПКА СОЗДАНИЯ ПОСТА В СТИЛЕ APPLE
+  Widget _buildCreatePostButton() {
     return Consumer<AuthProvider>(
       builder: (context, authProvider, child) {
         final isLoggedIn = authProvider.isAuthenticated;
         final userName = authProvider.user?.username ?? 'Пользователь';
         final displayName = userName.isNotEmpty ? userName[0].toUpperCase() : '?';
+        final isMobile = ScreenConstants.isMobile(context);
 
-        return AnimatedBuilder(
-          animation: _expandAnimation,
-          builder: (context, child) {
-            return Transform.scale(
-              scale: _isExpanded ? 1.0 : 1.0,
-              child: Container(
-                margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                decoration: BoxDecoration(
-                  color: CupertinoDynamicColor.resolve(
-                    CupertinoColors.secondarySystemGroupedBackground,
-                    context,
-                  ),
-                  borderRadius: BorderRadius.circular(14),
-                  boxShadow: _isExpanded
-                      ? [
-                    BoxShadow(
-                      color: CupertinoColors.systemGrey.withOpacity(0.1),
-                      blurRadius: 16,
-                      spreadRadius: -2,
-                      offset: const Offset(0, 4),
-                    ),
-                  ]
-                      : null,
-                ),
-                child: Material(
-                  color: Colors.transparent,
-                  child: _isExpanded
-                      ? _buildExpandedForm(displayName, isLoggedIn)
-                      : _buildCollapsedForm(displayName, isLoggedIn),
-                ),
+        if (!isLoggedIn) {
+          return SizedBox.shrink();
+        }
+
+        return Container(
+          width: double.infinity,
+          padding: EdgeInsets.symmetric(
+            horizontal: isMobile ? 16.0 : 0.0,
+            vertical: 8.0,
+          ),
+          child: Container(
+            constraints: BoxConstraints(
+              maxWidth: ScreenConstants.maxFeedWidth,
+            ),
+            child: CupertinoButton(
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                _expandForm();
+              },
+              padding: EdgeInsets.symmetric(
+                horizontal: 16.0,
+                vertical: 12.0,
               ),
-            );
-          },
+              borderRadius: BorderRadius.circular(12.0),
+              color: CupertinoDynamicColor.resolve(
+                CupertinoColors.systemBackground,
+                context,
+              ),
+              child: Row(
+                children: [
+                  // Аватар пользователя
+                  Container(
+                    width: 36.0,
+                    height: 36.0,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          CupertinoColors.systemBlue,
+                          CupertinoColors.systemPurple,
+                        ],
+                      ),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Center(
+                      child: Text(
+                        displayName,
+                        style: TextStyle(
+                          color: CupertinoColors.white,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14.0,
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  SizedBox(width: 12.0),
+
+                  // Текст приглашения
+                  Expanded(
+                    child: Container(
+                      padding: EdgeInsets.symmetric(
+                          horizontal: 14.0, vertical: 10.0),
+                      decoration: BoxDecoration(
+                        color: CupertinoDynamicColor.resolve(
+                          CupertinoColors.secondarySystemBackground,
+                          context,
+                        ),
+                        borderRadius: BorderRadius.circular(18.0),
+                        border: Border.all(
+                          color: CupertinoDynamicColor.resolve(
+                            CupertinoColors.systemFill,
+                            context,
+                          ),
+                          width: 0.5,
+                        ),
+                      ),
+                      child: Text(
+                        'Что у вас нового?',
+                        style: TextStyle(
+                          fontSize: 15.0,
+                          color: CupertinoDynamicColor.resolve(
+                            CupertinoColors.secondaryLabel,
+                            context,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  SizedBox(width: 12.0),
+
+                  // Иконки действий
+                  Container(
+                    width: 36.0,
+                    height: 36.0,
+                    decoration: BoxDecoration(
+                      color: CupertinoDynamicColor.resolve(
+                        CupertinoColors.systemGrey6,
+                        context,
+                      ),
+                      borderRadius: BorderRadius.circular(10.0),
+                    ),
+                    child: Center(
+                      child: Icon(
+                        CupertinoIcons.photo_fill_on_rectangle_fill,
+                        size: 18.0,
+                        color: CupertinoDynamicColor.resolve(
+                          CupertinoColors.systemBlue,
+                          context,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         );
       },
     );
   }
 
-  Widget _buildCollapsedForm(String displayName, bool isLoggedIn) {
-    return CupertinoButton(
-      onPressed: isLoggedIn
-          ? () {
-        HapticFeedback.lightImpact();
-        _expandForm();
-      }
-          : null,
-      padding: const EdgeInsets.all(16),
-      borderRadius: BorderRadius.circular(14),
-      pressedOpacity: 0.7,
-      child: Row(
+  // 🎯 РАЗВЕРНУТАЯ ФОРМА СОЗДАНИЯ ПОСТА
+  Widget _buildExpandedForm() {
+    final characterCount = _descriptionController.text.length;
+    final maxCharacters = 435;
+    final isMobile = ScreenConstants.isMobile(context);
+
+    return Container(
+      margin: EdgeInsets.symmetric(
+        horizontal: isMobile ? 16.0 : 0.0,
+        vertical: 8.0,
+      ),
+      constraints: BoxConstraints(
+        maxWidth: ScreenConstants.maxFeedWidth,
+      ),
+      decoration: BoxDecoration(
+        color: CupertinoDynamicColor.resolve(
+          CupertinoColors.systemBackground,
+          context,
+        ),
+        borderRadius: BorderRadius.circular(14.0),
+        boxShadow: [
+          BoxShadow(
+            color: CupertinoColors.black.withOpacity(0.08),
+            blurRadius: 12.0,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 🎯 АВАТАР КРУГЛЫЙ С ГРАДИЕНТОМ
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  CupertinoColors.systemBlue,
-                  CupertinoColors.systemPurple,
-                ],
-              ),
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: CupertinoColors.systemBlue.withOpacity(0.3),
-                  blurRadius: 8,
-                  offset: const Offset(0, 2),
+          // Заголовок формы
+          Padding(
+            padding: EdgeInsets.all(16.0),
+            child: Row(
+              children: [
+                Container(
+                  width: 32.0,
+                  height: 32.0,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [
+                        CupertinoColors.systemBlue,
+                        CupertinoColors.systemPurple,
+                      ],
+                    ),
+                    borderRadius: BorderRadius.circular(8.0),
+                  ),
+                  child: Center(
+                    child: Icon(
+                      CupertinoIcons.pencil_outline,
+                      size: 16.0,
+                      color: CupertinoColors.white,
+                    ),
+                  ),
+                ),
+                SizedBox(width: 12.0),
+                Expanded(
+                  child: Text(
+                    'Новый пост',
+                    style: TextStyle(
+                      fontSize: 18.0,
+                      fontWeight: FontWeight.w600,
+                      color: CupertinoDynamicColor.resolve(
+                        CupertinoColors.label,
+                        context,
+                      ),
+                    ),
+                  ),
+                ),
+                CupertinoButton(
+                  onPressed: _collapseForm,
+                  padding: EdgeInsets.zero,
+                  minSize: 32.0,
+                  child: Icon(
+                    CupertinoIcons.xmark,
+                    color: CupertinoDynamicColor.resolve(
+                      CupertinoColors.secondaryLabel,
+                      context,
+                    ),
+                    size: 20.0,
+                  ),
                 ),
               ],
             ),
-            child: Center(
-              child: Text(
-                displayName,
-                style: const TextStyle(
-                  color: CupertinoColors.white,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 18,
+          ),
+
+          // Поля ввода
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: 16.0),
+            child: Column(
+              children: [
+                // Заголовок
+                CupertinoTextField(
+                  controller: _titleController,
+                  focusNode: _titleFocusNode,
+                  placeholder: 'Заголовок (необязательно)',
+                  placeholderStyle: TextStyle(
+                    color: CupertinoDynamicColor.resolve(
+                      CupertinoColors.tertiaryLabel,
+                      context,
+                    ),
+                  ),
+                  style: TextStyle(
+                    fontSize: 16.0,
+                    fontWeight: FontWeight.w600,
+                    color: CupertinoDynamicColor.resolve(
+                      CupertinoColors.label,
+                      context,
+                    ),
+                  ),
+                  padding: EdgeInsets.symmetric(
+                      horizontal: 12.0, vertical: 14.0),
+                  decoration: BoxDecoration(
+                    color: CupertinoDynamicColor.resolve(
+                      CupertinoColors.secondarySystemBackground,
+                      context,
+                    ),
+                    borderRadius: BorderRadius.circular(10.0),
+                    border: Border.all(
+                      color: CupertinoDynamicColor.resolve(
+                        CupertinoColors.systemFill,
+                        context,
+                      ),
+                    ),
+                  ),
+                  onChanged: (value) {
+                    if (mounted) setState(() {});
+                  },
                 ),
-              ),
+
+                SizedBox(height: 12.0),
+
+                // Основное содержимое
+                CupertinoTextField(
+                  controller: _descriptionController,
+                  focusNode: _descriptionFocusNode,
+                  placeholder: 'Что у вас нового?',
+                  placeholderStyle: TextStyle(
+                    color: CupertinoDynamicColor.resolve(
+                      CupertinoColors.tertiaryLabel,
+                      context,
+                    ),
+                  ),
+                  style: TextStyle(
+                    fontSize: 15.0,
+                    color: CupertinoDynamicColor.resolve(
+                      CupertinoColors.label,
+                      context,
+                    ),
+                  ),
+                  maxLines: 5,
+                  minLines: 3,
+                  maxLength: maxCharacters,
+                  padding: EdgeInsets.symmetric(
+                      horizontal: 12.0, vertical: 14.0),
+                  decoration: BoxDecoration(
+                    color: CupertinoDynamicColor.resolve(
+                      CupertinoColors.secondarySystemBackground,
+                      context,
+                    ),
+                    borderRadius: BorderRadius.circular(10.0),
+                    border: Border.all(
+                      color: CupertinoDynamicColor.resolve(
+                        CupertinoColors.systemFill,
+                        context,
+                      ),
+                    ),
+                  ),
+                  onChanged: (value) {
+                    if (mounted) setState(() {});
+                  },
+                ),
+
+                // Счетчик символов
+                SizedBox(height: 8.0),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    Text(
+                      '$characterCount/$maxCharacters',
+                      style: TextStyle(
+                        fontSize: 12.0,
+                        color: characterCount > maxCharacters
+                            ? CupertinoColors.systemRed
+                            : CupertinoDynamicColor.resolve(
+                          CupertinoColors.secondaryLabel,
+                          context,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              isLoggedIn ? 'Что у вас нового?' : 'Войдите, чтобы поделиться',
-              style: TextStyle(
-                fontSize: 16,
-                color: isLoggedIn
-                    ? CupertinoDynamicColor.resolve(
-                  CupertinoColors.label,
-                  context,
-                )
-                    : CupertinoDynamicColor.resolve(
-                  CupertinoColors.tertiaryLabel,
-                  context,
-                ),
+
+          // Панель инструментов
+          Container(
+            margin: EdgeInsets.all(16.0),
+            padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 12.0),
+            decoration: BoxDecoration(
+              color: CupertinoDynamicColor.resolve(
+                CupertinoColors.secondarySystemBackground,
+                context,
               ),
+              borderRadius: BorderRadius.circular(12.0),
             ),
-          ),
-          Icon(
-            CupertinoIcons.pencil,
-            size: 18,
-            color: CupertinoDynamicColor.resolve(
-              CupertinoColors.secondaryLabel,
-              context,
+            child: Row(
+              children: [
+                // Кнопки инструментов
+                _buildToolButton(
+                  icon: CupertinoIcons.textformat_size,
+                  label: 'Заголовок',
+                  onPressed: _showTitleDialog,
+                ),
+                SizedBox(width: 8.0),
+                _buildToolButton(
+                  icon: CupertinoIcons.tag,
+                  label: 'Хештеги',
+                  onPressed: _showHashtagsDialog,
+                ),
+                SizedBox(width: 8.0),
+                _buildToolButton(
+                  icon: CupertinoIcons.photo,
+                  label: 'Фото',
+                  onPressed: _openImagePicker,
+                ),
+
+                Spacer(),
+
+                // Кнопка публикации
+                CupertinoButton(
+                  onPressed: _canSave() && !_isCreatingPost
+                      ? _createNews
+                      : null,
+                  padding: EdgeInsets.symmetric(
+                      horizontal: 20.0, vertical: 10.0),
+                  borderRadius: BorderRadius.circular(18.0),
+                  color: _canSave() && !_isCreatingPost
+                      ? CupertinoColors.systemBlue
+                      : CupertinoColors.systemGrey4,
+                  child: _isCreatingPost
+                      ? SizedBox(
+                    width: 16.0,
+                    height: 16.0,
+                    child: CupertinoActivityIndicator(
+                      radius: 8.0,
+                      color: CupertinoColors.white,
+                    ),
+                  )
+                      : Text(
+                    'Опубликовать',
+                    style: TextStyle(
+                      fontSize: 14.0,
+                      fontWeight: FontWeight.w600,
+                      color: CupertinoColors.white,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -320,517 +670,64 @@ class _NewsPageState extends State<NewsPage>
     );
   }
 
-  Widget _buildExpandedForm(String displayName, bool isLoggedIn) {
-    final characterCount = _descriptionController.text.length;
-    final maxCharacters = 435;
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // 🎯 ШАПКА ФОРМЫ
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      CupertinoColors.systemBlue,
-                      CupertinoColors.systemPurple,
-                    ],
-                  ),
-                  shape: BoxShape.circle,
-                ),
-                child: Center(
-                  child: Text(
-                    displayName,
-                    style: const TextStyle(
-                      color: CupertinoColors.white,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 18,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // 🎯 ЗАГОЛОВОК (если есть)
-                    if (_titleController.text.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 4),
-                        child: Text(
-                          _titleController.text,
-                          style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w600,
-                            color: CupertinoDynamicColor.resolve(
-                              CupertinoColors.label,
-                              context,
-                            ),
-                          ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-
-                    // 🎯 ПОЛЕ ВВОДА
-                    CupertinoTextField(
-                      controller: _descriptionController,
-                      focusNode: _descriptionFocusNode,
-                      placeholder: 'Напишите что-нибудь...',
-                      placeholderStyle: TextStyle(
-                        color: CupertinoDynamicColor.resolve(
-                          CupertinoColors.tertiaryLabel,
-                          context,
-                        ),
-                      ),
-                      style: TextStyle(
-                        fontSize: 16,
-                        color: CupertinoDynamicColor.resolve(
-                          CupertinoColors.label,
-                          context,
-                        ),
-                      ),
-                      maxLines: null,
-                      minLines: 3,
-                      maxLength: maxCharacters,
-                      padding: EdgeInsets.zero,
-                      decoration: null,
-                      onChanged: (value) {
-                        if (mounted) setState(() {});
-                      },
-                    ),
-                  ],
-                ),
-              ),
-              CupertinoButton(
-                onPressed: _collapseForm,
-                padding: EdgeInsets.zero,
-                minSize: 44,
-                child: Icon(
-                  CupertinoIcons.xmark_circle_fill,
-                  color: CupertinoDynamicColor.resolve(
-                    CupertinoColors.secondaryLabel,
-                    context,
-                  ),
-                  size: 22,
-                ),
-              ),
-            ],
-          ),
-        ),
-
-        // 🎯 СЧЕТЧИК СИМВОЛОВ
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              Text(
-                '$characterCount/$maxCharacters',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: characterCount > maxCharacters
-                      ? CupertinoColors.systemRed
-                      : characterCount > maxCharacters * 0.9
-                      ? CupertinoColors.systemOrange
-                      : CupertinoDynamicColor.resolve(
-                    CupertinoColors.secondaryLabel,
-                    context,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-
-        // 🎯 ХЕШТЕГИ
-        if (_hashtagsController.text.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              children: _parseHashtags(_hashtagsController.text).map((tag) {
-                return Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: CupertinoColors.systemBlue.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: CupertinoColors.systemBlue.withOpacity(0.2),
-                      width: 1,
-                    ),
-                  ),
-                  child: Text(
-                    '#$tag',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: CupertinoColors.systemBlue,
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
-          ),
-
-        // 🎯 ПАНЕЛЬ ИНСТРУМЕНТОВ
-        Container(
-          height: 44,
-          margin: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: CupertinoDynamicColor.resolve(
-              CupertinoColors.tertiarySystemGroupedBackground,
-              context,
-            ),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Row(
-            children: [
-              _buildToolButton(
-                icon: CupertinoIcons.textformat_size,
-                onPressed: _showTitleDialog,
-                tooltip: 'Добавить заголовок',
-              ),
-              _buildToolButton(
-                icon: CupertinoIcons.tag,
-                onPressed: _showHashtagsDialog,
-                tooltip: 'Добавить хештеги',
-              ),
-              _buildToolButton(
-                icon: CupertinoIcons.photo,
-                onPressed: _openImagePicker,
-                tooltip: 'Добавить фото',
-              ),
-              const Spacer(),
-              CupertinoButton(
-                onPressed: _canSave() && !_isCreatingPost
-                    ? () {
-                  HapticFeedback.selectionClick();
-                  _createNews();
-                }
-                    : null,
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-                borderRadius: BorderRadius.circular(20),
-                color: CupertinoColors.systemBlue,
-                child: _isCreatingPost
-                    ? const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CupertinoActivityIndicator(
-                    radius: 8,
-                    color: CupertinoColors.white,
-                  ),
-                )
-                    : Text(
-                  'Опубликовать',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: CupertinoColors.white,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
   Widget _buildToolButton({
     required IconData icon,
+    required String label,
     required VoidCallback onPressed,
-    required String tooltip,
   }) {
     return CupertinoButton(
       onPressed: () {
         HapticFeedback.selectionClick();
         onPressed();
       },
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      minSize: 44,
-      child: Icon(
-        icon,
-        size: 18,
-        color: CupertinoDynamicColor.resolve(
-          CupertinoColors.systemBlue,
-          context,
-        ),
+      padding: EdgeInsets.symmetric(horizontal: 12.0, vertical: 8.0),
+      borderRadius: BorderRadius.circular(10.0),
+      color: CupertinoDynamicColor.resolve(
+        CupertinoColors.tertiarySystemBackground,
+        context,
       ),
-    );
-  }
-
-  // 🎯 СЕГМЕНТИРОВАННЫЙ КОНТРОЛ - iOS СТИЛЬ
-  Widget _buildSegmentedControl() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Container(
-        decoration: BoxDecoration(
-          color: CupertinoDynamicColor.resolve(
-            CupertinoColors.tertiarySystemGroupedBackground,
-            context,
-          ),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: CupertinoSlidingSegmentedControl<int>(
-          groupValue: _currentCategoryIndex,
-          children: {
-            for (int i = 0; i < _categories.length; i++)
-              i: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      _categoryIcons[i],
-                      size: 16,
-                      color: _currentCategoryIndex == i
-                          ? CupertinoColors.white
-                          : _categoryColors[i],
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      _categories[i],
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                        color: _currentCategoryIndex == i
-                            ? CupertinoColors.white
-                            : CupertinoDynamicColor.resolve(
-                          CupertinoColors.label,
-                          context,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-          },
-          onValueChanged: (value) {
-            if (value != null && mounted) {
-              HapticFeedback.selectionClick();
-              setState(() {
-                _currentCategoryIndex = value;
-              });
-              _collapseForm();
-            }
-          },
-          backgroundColor: CupertinoDynamicColor.resolve(
-            CupertinoColors.tertiarySystemGroupedBackground,
-            context,
-          ),
-          thumbColor: _categoryColors[_currentCategoryIndex],
-        ),
-      ),
-    );
-  }
-
-  // 🎯 НАВИГАЦИОННАЯ ПАНЕЛЬ - iOS СТИЛЬ
-  CupertinoNavigationBar _buildNavigationBar(NewsProvider newsProvider) {
-    return CupertinoNavigationBar(
-      backgroundColor: CupertinoColors.systemGroupedBackground,
-      border: null,
-      middle: const Text(
-        'Новости',
-        style: TextStyle(
-          fontSize: 34,
-          fontWeight: FontWeight.bold,
-          letterSpacing: -0.5,
-        ),
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
+      child: Row(
         children: [
-          _buildStatusIndicator(newsProvider),
-          const SizedBox(width: 8),
-          _buildProfileButton(),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildStatusIndicator(NewsProvider newsProvider) {
-    final isOnline = newsProvider.serverAvailable;
-
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.selectionClick();
-        newsProvider.refreshNews();
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          color: isOnline
-              ? CupertinoColors.systemGreen.withOpacity(0.1)
-              : CupertinoColors.systemOrange.withOpacity(0.1),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isOnline
-                ? CupertinoColors.systemGreen.withOpacity(0.3)
-                : CupertinoColors.systemOrange.withOpacity(0.3),
-            width: 0.5,
-          ),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              isOnline ? CupertinoIcons.wifi : CupertinoIcons.wifi_slash,
-              size: 12,
-              color: isOnline
-                  ? CupertinoColors.systemGreen
-                  : CupertinoColors.systemOrange,
-            ),
-            const SizedBox(width: 4),
-            Text(
-              isOnline ? 'Online' : 'Offline',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: isOnline
-                    ? CupertinoColors.systemGreen
-                    : CupertinoColors.systemOrange,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildProfileButton() {
-    return CupertinoButton(
-      onPressed: () {
-        HapticFeedback.selectionClick();
-        _showProfileMenu();
-      },
-      padding: EdgeInsets.zero,
-      minSize: 0,
-      child: Container(
-        width: 32,
-        height: 32,
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
+          Icon(
+            icon,
+            size: 14.0,
+            color: CupertinoDynamicColor.resolve(
               CupertinoColors.systemBlue,
-              CupertinoColors.systemPurple,
-            ],
+              context,
+            ),
           ),
-          shape: BoxShape.circle,
-        ),
-        child: const Icon(
-          CupertinoIcons.person_fill,
-          color: CupertinoColors.white,
-          size: 16,
-        ),
-      ),
-    );
-  }
-
-  void _showProfileMenu() {
-    showCupertinoModalPopup(
-      context: context,
-      builder: (context) => CupertinoActionSheet(
-        title: const Text('Профиль'),
-        message: const Text('Управление аккаунтом'),
-        actions: [
-          CupertinoActionSheetAction(
-            onPressed: () {
-              Navigator.pop(context);
-              context.go('/profile'); // ✅ Используем GoRouter
-            },
-            child: const Text('Мой профиль'),
-          ),
-          CupertinoActionSheetAction(
-            onPressed: () {
-              Navigator.pop(context);
-              context.go('/profile/settings'); // ✅ Deep link
-            },
-            child: const Text('Настройки'),
-          ),
-          CupertinoActionSheetAction(
-            isDestructiveAction: true,
-            onPressed: () {
-              Navigator.pop(context);
-            },
-            child: const Text('Выйти'),
-          ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Отмена'),
-        ),
-      ),
-    );
-  }
-
-
-  // 🎯 КНОПКА ПРОКРУТКИ К НАЧАЛУ
-  Widget _buildScrollToTopButton() {
-    return AnimatedBuilder(
-      animation: _scrollController,
-      builder: (context, child) {
-        final showButton = _scrollController.hasClients &&
-            _scrollController.offset > 300;
-
-        return AnimatedOpacity(
-          duration: const Duration(milliseconds: 300),
-          opacity: showButton ? 1.0 : 0.0,
-          child: Transform.scale(
-            scale: showButton ? 1.0 : 0.8,
-            child: CupertinoButton(
-              onPressed: () {
-                HapticFeedback.selectionClick();
-                if (_scrollController.hasClients) {
-                  _scrollController.animateTo(
-                    0,
-                    duration: const Duration(milliseconds: 400),
-                    curve: Curves.easeInOut,
-                  );
-                }
-              },
-              padding: const EdgeInsets.all(12),
-              color: CupertinoColors.systemBlue,
-              borderRadius: BorderRadius.circular(28),
-              child: const Icon(
-                CupertinoIcons.arrow_up,
-                color: CupertinoColors.white,
-                size: 20,
+          SizedBox(width: 6.0),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12.0,
+              fontWeight: FontWeight.w500,
+              color: CupertinoDynamicColor.resolve(
+                CupertinoColors.label,
+                context,
               ),
             ),
           ),
-        );
-      },
+        ],
+      ),
     );
   }
 
   // 🎯 ОСНОВНОЙ КОНТЕНТ
   Widget _buildContent(NewsProvider newsProvider) {
     final filteredNews = _getFilteredNews(newsProvider.news);
+    final isMobile = ScreenConstants.isMobile(context);
 
-    if (_isInitialLoad && filteredNews.isEmpty) {
+    if (_isInitialLoad && filteredNews.isEmpty && newsProvider.isLoading) {
       return Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const CupertinoActivityIndicator(
-              radius: 20,
-            ),
-            const SizedBox(height: 20),
+            CupertinoActivityIndicator(radius: 20.0),
+            SizedBox(height: 20.0),
             Text(
-              'Загрузка...',
+              'Загрузка новостей...',
               style: TextStyle(
-                fontSize: 16,
                 color: CupertinoDynamicColor.resolve(
                   CupertinoColors.secondaryLabel,
                   context,
@@ -846,120 +743,33 @@ class _NewsPageState extends State<NewsPage>
       return _buildErrorState(newsProvider);
     }
 
-    if (filteredNews.isEmpty) {
-      return _buildEmptyState();
-    }
-
-    return _buildNewsList(newsProvider, filteredNews);
-  }
-
-  Widget _buildErrorState(NewsProvider newsProvider) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              CupertinoIcons.exclamationmark_triangle,
-              size: 64,
-              color: CupertinoColors.systemOrange,
-            ),
-            const SizedBox(height: 24),
-            Text(
-              'Ошибка загрузки',
-              style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w700,
-                color: CupertinoDynamicColor.resolve(
-                  CupertinoColors.label,
-                  context,
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              newsProvider.errorMessage ?? 'Неизвестная ошибка',
-              style: TextStyle(
-                fontSize: 15,
-                color: CupertinoDynamicColor.resolve(
-                  CupertinoColors.secondaryLabel,
-                  context,
-                ),
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 24),
-            CupertinoButton(
-              onPressed: () {
-                HapticFeedback.selectionClick();
-                newsProvider.loadNews();
-              },
-              color: CupertinoColors.systemBlue,
-              borderRadius: BorderRadius.circular(12),
-              padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 12),
-              child: const Text('Попробовать снова'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildEmptyState() {
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildSegmentedControl(),
-        _buildCreatePostForm(),
+        // Категории
+        _buildCategories(),
+
+        // Кнопка создания поста или развернутая форма
+        if (_isExpanded)
+          _buildExpandedForm()
+        else
+          _buildCreatePostButton(),
+
+        // Контент новостей
         Expanded(
-          child: Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  _categoryIcons[_currentCategoryIndex],
-                  size: 72,
-                  color: CupertinoDynamicColor.resolve(
-                    CupertinoColors.tertiaryLabel,
-                    context,
-                  ),
-                ),
-                const SizedBox(height: 24),
-                Text(
-                  _getEmptyStateTitle(),
-                  style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w700,
-                    color: CupertinoDynamicColor.resolve(
-                      CupertinoColors.label,
-                      context,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 40),
-                  child: Text(
-                    _getEmptyStateMessage(),
-                    style: TextStyle(
-                      fontSize: 15,
-                      color: CupertinoDynamicColor.resolve(
-                        CupertinoColors.secondaryLabel,
-                        context,
-                      ),
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              ],
-            ),
-          ),
+          child: _buildNewsList(newsProvider, filteredNews),
         ),
       ],
     );
   }
 
   Widget _buildNewsList(NewsProvider newsProvider, List<dynamic> filteredNews) {
+    final isMobile = ScreenConstants.isMobile(context);
+
+    if (filteredNews.isEmpty) {
+      return _buildEmptyState();
+    }
+
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
         if (notification is ScrollEndNotification &&
@@ -971,76 +781,66 @@ class _NewsPageState extends State<NewsPage>
         }
         return false;
       },
-      child: CustomScrollView(
-        controller: _scrollController,
-        physics: const BouncingScrollPhysics(
-          parent: AlwaysScrollableScrollPhysics(),
+      child: RefreshIndicator(
+        onRefresh: () async {
+          await newsProvider.refreshNews();
+        },
+        child: ListView.builder(
+          controller: _scrollController,
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: EdgeInsets.only(
+            bottom: isMobile ? 80.0 : 60.0,
+            top: 8.0,
+          ),
+          itemCount: filteredNews.length + (newsProvider.hasMoreNews ? 1 : 0),
+          itemBuilder: (context, index) {
+            // Индикатор загрузки в конце
+            if (index == filteredNews.length) {
+              return _buildLoadMoreIndicator(newsProvider);
+            }
+
+            final post = filteredNews[index];
+            final safePost = _ensureStringMap(post);
+            final postId = safePost['id']?.toString() ?? '';
+
+            return Container(
+              margin: EdgeInsets.only(
+                bottom: 12.0,
+                left: isMobile ? 0.0 : 4.0,
+                right: isMobile ? 0.0 : 4.0,
+              ),
+              child: FixedNewsCard(
+                key: ValueKey('news-$postId-$_currentCategoryIndex'),
+                news: safePost,
+                formatDate: _formatDate,
+                getTimeAgo: _getTimeAgo,
+                scrollController: _scrollController,
+                onLogout: widget.onLogout,
+                isFullWidth: true,
+                isFirstCard: index == 0,
+                isLastCard: index == filteredNews.length - 1,
+              ),
+            );
+          },
         ),
-        slivers: [
-          // 🎯 ПУЛЛ-ТУ-РЕФРЕШ
-          CupertinoSliverRefreshControl(
-            onRefresh: () async {
-              HapticFeedback.mediumImpact();
-              await newsProvider.refreshNews();
-            },
-          ),
-
-          // 🎯 ЗАГОЛОВОК И КАТЕГОРИИ
-          SliverToBoxAdapter(
-            child: Column(
-              children: [
-                _buildSegmentedControl(),
-                _buildCreatePostForm(),
-              ],
-            ),
-          ),
-
-          // 🎯 СПИСОК НОВОСТЕЙ
-          SliverList(
-            delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                if (index == filteredNews.length) {
-                  return _buildLoadMoreIndicator(newsProvider);
-                }
-
-                final post = filteredNews[index];
-                final safePost = _ensureStringMap(post);
-                final postId = safePost['id']?.toString() ?? '';
-
-                return FixedNewsCard(
-                  key: ValueKey('news-$postId-$_currentCategoryIndex'),
-                  news: safePost,
-                  formatDate: _formatDate,
-                  getTimeAgo: _getTimeAgo,
-                  scrollController: _scrollController,
-                  onLogout: widget.onLogout,
-                  isFullWidth: false,
-                  isFirstCard: index == 0,
-                  isLastCard: index == filteredNews.length - 1,
-                );
-              },
-              childCount: filteredNews.length + (newsProvider.hasMoreNews ? 1 : 0),
-            ),
-          ),
-        ],
       ),
     );
   }
 
   Widget _buildLoadMoreIndicator(NewsProvider newsProvider) {
+    final isMobile = ScreenConstants.isMobile(context);
+
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 24),
+      padding: EdgeInsets.symmetric(vertical: isMobile ? 24.0 : 32.0),
       child: Column(
         children: [
           if (newsProvider.isLoadingMore)
-            const CupertinoActivityIndicator(
-              radius: 12,
-            )
+            CupertinoActivityIndicator(radius: 16.0)
           else
             Text(
               'Больше новостей нет',
               style: TextStyle(
-                fontSize: 14,
+                fontSize: isMobile ? 14.0 : 16.0,
                 color: CupertinoDynamicColor.resolve(
                   CupertinoColors.tertiaryLabel,
                   context,
@@ -1052,50 +852,191 @@ class _NewsPageState extends State<NewsPage>
     );
   }
 
-  // 🎯 ДЕСКТОПНАЯ КОМПОНОВКА
-  Widget _buildDesktopLayout(Widget mainContent) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: mainContent,
-        ),
-        Container(
-          width: 350,
-          margin: const EdgeInsets.only(top: 16, left: 16, right: 16),
-          child: TrendingSidebar(
-            onTrendTap: (trend) {
-              HapticFeedback.selectionClick();
-              _hashtagsController.text = '#${trend.replaceAll('#', '')}';
-              _expandForm();
-            },
-            onShowMore: () {},
+  Widget _buildErrorState(NewsProvider newsProvider) {
+    final isMobile = ScreenConstants.isMobile(context);
+
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: isMobile ? 16.0 : 0.0),
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32.0),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                CupertinoIcons.exclamationmark_triangle,
+                size: isMobile ? 64.0 : 80.0,
+                color: CupertinoColors.systemOrange,
+              ),
+              SizedBox(height: 24.0),
+              Text(
+                'Ошибка загрузки',
+                style: TextStyle(
+                  fontSize: isMobile ? 22.0 : 28.0,
+                  fontWeight: FontWeight.w700,
+                  color: CupertinoDynamicColor.resolve(
+                    CupertinoColors.label,
+                    context,
+                  ),
+                ),
+              ),
+              SizedBox(height: 12.0),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 40.0),
+                child: Text(
+                  newsProvider.errorMessage ?? 'Неизвестная ошибка',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: isMobile ? 15.0 : 17.0,
+                    color: CupertinoDynamicColor.resolve(
+                      CupertinoColors.secondaryLabel,
+                      context,
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(height: 32.0),
+              CupertinoButton(
+                onPressed: () {
+                  HapticFeedback.selectionClick();
+                  newsProvider.loadNews();
+                },
+                color: CupertinoColors.systemBlue,
+                borderRadius: BorderRadius.circular(isMobile ? 10.0 : 12.0),
+                padding: EdgeInsets.symmetric(
+                  horizontal: isMobile ? 24.0 : 32.0,
+                  vertical: isMobile ? 12.0 : 16.0,
+                ),
+                child: Text(
+                  'Попробовать снова',
+                  style: TextStyle(fontSize: isMobile ? 14.0 : 16.0),
+                ),
+              ),
+            ],
           ),
         ),
-      ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyState() {
+    final isMobile = ScreenConstants.isMobile(context);
+
+    return SingleChildScrollView(
+      child: Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: isMobile ? 16.0 : 0.0,
+          vertical: 40.0,
+        ),
+        child: Column(
+          children: [
+            Icon(
+              _categoryIcons[_currentCategoryIndex],
+              size: 80.0,
+              color: CupertinoDynamicColor.resolve(
+                CupertinoColors.tertiaryLabel,
+                context,
+              ),
+            ),
+            SizedBox(height: 24.0),
+            Text(
+              _getEmptyStateTitle(),
+              style: TextStyle(
+                fontSize: isMobile ? 22.0 : 24.0,
+                fontWeight: FontWeight.w700,
+                color: CupertinoDynamicColor.resolve(
+                  CupertinoColors.label,
+                  context,
+                ),
+              ),
+            ),
+            SizedBox(height: 12.0),
+            Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: isMobile ? 40.0 : 80.0,
+              ),
+              child: Text(
+                _getEmptyStateMessage(),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: isMobile ? 15.0 : 17.0,
+                  color: CupertinoDynamicColor.resolve(
+                    CupertinoColors.secondaryLabel,
+                    context,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final isMobile = ScreenConstants.isMobile(context);
+    final isDesktop = ScreenConstants.isDesktop(context);
+    final isTablet = ScreenConstants.isTablet(context);
+
     return Consumer<NewsProvider>(
       builder: (context, newsProvider, child) {
-        final isDesktop = MediaQuery.of(context).size.width > 1024;
-
         return CupertinoPageScaffold(
           backgroundColor: CupertinoColors.systemGroupedBackground,
-          navigationBar: _buildNavigationBar(newsProvider),
           child: SafeArea(
             bottom: false,
-            child: Stack(
+            child: Column(
               children: [
-                isDesktop
-                    ? _buildDesktopLayout(_buildContent(newsProvider))
-                    : _buildContent(newsProvider),
-                Positioned(
-                  bottom: 20,
-                  right: 20,
-                  child: _buildScrollToTopButton(),
+                // Убрана верхняя панель статуса (AppBar)
+
+                // Основной контент
+                Expanded(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Основной контент - лента новостей
+                      Expanded(
+                        child: Container(
+                          width: double.infinity,
+                          child: Center(
+                            child: Container(
+                              constraints: BoxConstraints(
+                                maxWidth: ScreenConstants.maxFeedWidth,
+                              ),
+                              padding: EdgeInsets.symmetric(
+                                horizontal: isMobile ? 0.0 : 0.0,
+                              ),
+                              child: _buildContent(newsProvider),
+                            ),
+                          ),
+                        ),
+                      ),
+
+                      // Боковая панель с трендами (только на десктопе и планшетах)
+                      if (isDesktop || isTablet) ...[
+                        // Вертикальный разделитель
+                        Container(
+                          width: 0.5,
+                          color: CupertinoDynamicColor.resolve(
+                            CupertinoColors.systemFill,
+                            context,
+                          ),
+                        ),
+
+                        // Панель трендов
+                        TrendingSidebar(
+                          width: ScreenConstants.rightSidebarWidth,
+                          showHeader: false,
+                          onShowMore: () {
+                            print('Показать все тренды');
+                          },
+                          onTrendTap: (trend) {
+                            print('Выбран тренд: $trend');
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
               ],
             ),

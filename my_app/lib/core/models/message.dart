@@ -2,11 +2,11 @@ import 'package:equatable/equatable.dart';
 import 'user_model.dart';
 
 class Message extends Equatable {
-  final String id; // ИЗМЕНЕНО: int → String
-  final String chatId; // ИЗМЕНЕНО: int → String
+  final String id;
+  final String chatId;
   final User sender;
   final String content;
-  final String messageType; // 'text', 'image', 'file', 'system'
+  final String messageType;
   final String? fileUrl;
   final String? fileName;
   final int? fileSize;
@@ -14,11 +14,11 @@ class Message extends Equatable {
   final String? thumbnailUrl;
   final int? imageWidth;
   final int? imageHeight;
-  final String? replyTo; // ИЗМЕНЕНО: int → String?
+  final String? replyTo;
   final DateTime createdAt;
   final DateTime? updatedAt;
   final DateTime? deletedAt;
-  final String status; // 'sending', 'sent', 'delivered', 'read', 'error'
+  final String status;
   final DateTime? readAt;
   final bool isMine;
   final bool edited;
@@ -48,36 +48,170 @@ class Message extends Equatable {
     this.deleted = false,
   });
 
-  factory Message.fromJson(Map<String, dynamic> json, String currentUserId) { // ИЗМЕНЕНО параметр
-    // Парсим отправителя
-    final senderJson = json['sender'] ?? {};
-    final sender = User.fromJson(senderJson);
+  // Безопасный парсинг Map в любом формате
+  static Map<String, dynamic> _safeMap(dynamic data) {
+    if (data == null) return {};
+    if (data is Map<String, dynamic>) return data;
+    if (data is Map) {
+      final result = <String, dynamic>{};
+      data.forEach((key, value) {
+        result[key.toString()] = value;
+      });
+      return result;
+    }
+    return {};
+  }
 
+  // Безопасный парсинг поля is_mine
+  static bool _parseIsMine(
+    dynamic value,
+    String currentUserId,
+    String senderId,
+  ) {
+    if (value == null) {
+      // Если is_mine не указан, проверяем по ID отправителя
+      return senderId == currentUserId;
+    }
+
+    // Обрабатываем разные типы
+    if (value is bool) return value;
+    if (value is String) {
+      return value.toLowerCase() == 'true' || value == '1';
+    }
+    if (value is num) {
+      return value == 1;
+    }
+
+    // Если это Map/IdentityMap, пробуем получить булево значение
+    if (value is Map) {
+      try {
+        final map = _safeMap(value);
+        // Пробуем разные ключи
+        for (var key in ['value', 'result', 'data', 'is_mine']) {
+          if (map.containsKey(key)) {
+            final innerValue = map[key];
+            if (innerValue is bool) return innerValue;
+            if (innerValue is String) {
+              return innerValue.toLowerCase() == 'true' || innerValue == '1';
+            }
+            if (innerValue is num) return innerValue == 1;
+          }
+        }
+        // Если не нашли булево значение, считаем false
+        return false;
+      } catch (e) {
+        print('⚠️ Error parsing is_mine from map: $e');
+        return false;
+      }
+    }
+
+    return false;
+  }
+
+  factory Message.fromJson(dynamic json, String currentUserId) {
+    final safeJson = _safeMap(json);
+
+    // Безопасный парсинг ID
+    final id = safeJson['id']?.toString() ?? '';
+    final chatId = safeJson['chat_id']?.toString() ?? '';
+
+    // Безопасный парсинг отправителя
+    User sender;
+    try {
+      final senderJson = safeJson['sender'] ?? {};
+      if (senderJson is Map) {
+        sender = User.fromJson(_safeMap(senderJson));
+      } else if (safeJson['sender_id'] != null) {
+        // Если sender_id есть, но sender нет - создаем базового пользователя
+        sender = User(
+          id: safeJson['sender_id']?.toString() ?? '0',
+          username: safeJson['sender_username']?.toString() ?? 'Unknown',
+          email: '',
+          firstName: safeJson['sender_first_name']?.toString(),
+          lastName: safeJson['sender_last_name']?.toString(),
+          avatarUrl: safeJson['sender_avatar_url']?.toString(),
+        );
+      } else {
+        sender = User.empty;
+      }
+    } catch (e) {
+      print('❌ Error parsing sender: $e');
+      print('❌ Sender data: ${safeJson['sender']}');
+      sender = User.empty.copyWith(
+        id: safeJson['sender_id']?.toString() ?? '0',
+        username: safeJson['sender_username']?.toString() ?? 'Unknown',
+      );
     // Определяем, мое ли сообщение
-    final isMine = sender.id == currentUserId; // Сравниваем String
+    final senderId = sender.id;
+    final isMine = _parseIsMine(safeJson['is_mine'], currentUserId, senderId);
+
+    // Безопасный парсинг даты
+    DateTime parseDate(dynamic date) {
+      if (date == null) return DateTime.now();
+      if (date is String) return DateTime.tryParse(date) ?? DateTime.now();
+      if (date is DateTime) return date;
+      if (date is int) {
+        try {
+          return DateTime.fromMillisecondsSinceEpoch(date);
+        } catch (e) {
+          return DateTime.now();
+        }
+      }
+      return DateTime.now();
+    }
+
+    // Безопасный парсинг числовых значений
+    int? parseInt(dynamic value) {
+      if (value == null) return null;
+      if (value is int) return value;
+      if (value is String) {
+        final parsed = int.tryParse(value);
+        if (parsed != null) return parsed;
+        // Пробуем парсить double и конвертировать
+        final doubleParsed = double.tryParse(value);
+        return doubleParsed?.toInt();
+      }
+      if (value is num) return value.toInt();
+      return null;
+    }
+
+    // Безопасный парсинг строковых значений
+    String? parseString(dynamic value) {
+      if (value == null) return null;
+      if (value is String) {
+        final trimmed = value.trim();
+        return trimmed.isEmpty ? null : trimmed;
+      }
+      final str = value.toString().trim();
+      return str.isEmpty ? null : str;
+    }
 
     return Message(
-      id: json['id'].toString(), // ВСЕГДА как String
-      chatId: json['chat_id'].toString(), // ВСЕГДА как String
+      id: id,
+      chatId: chatId,
       sender: sender,
-      content: json['content'] ?? '',
-      messageType: json['message_type'] ?? 'text',
-      fileUrl: json['file_url'],
-      fileName: json['file_name'],
-      fileSize: json['file_size'],
-      fileMimeType: json['file_mime_type'],
-      thumbnailUrl: json['thumbnail_url'],
-      imageWidth: json['image_width'],
-      imageHeight: json['image_height'],
-      replyTo: json['reply_to']?.toString(),
-      createdAt: DateTime.tryParse(json['created_at'] ?? '') ?? DateTime.now(),
-      updatedAt: json['updated_at'] != null ? DateTime.tryParse(json['updated_at']) : null,
-      deletedAt: json['deleted_at'] != null ? DateTime.tryParse(json['deleted_at']) : null,
-      status: json['status'] ?? 'sent',
-      readAt: json['read_at'] != null ? DateTime.tryParse(json['read_at']) : null,
+      content: safeJson['content']?.toString() ?? '',
+      messageType: safeJson['message_type']?.toString() ?? 'text',
+      fileUrl: parseString(safeJson['file_url']),
+      fileName: parseString(safeJson['file_name']),
+      fileSize: parseInt(safeJson['file_size']),
+      fileMimeType: parseString(safeJson['file_mime_type']),
+      thumbnailUrl: parseString(safeJson['thumbnail_url']),
+      imageWidth: parseInt(safeJson['image_width']),
+      imageHeight: parseInt(safeJson['image_height']),
+      replyTo: parseString(safeJson['reply_to']),
+      createdAt: parseDate(safeJson['created_at']),
+      updatedAt: safeJson['updated_at'] != null ? parseDate(
+          safeJson['updated_at']) : null,
+      deletedAt: safeJson['deleted_at'] != null ? parseDate(
+          safeJson['deleted_at']) : null,
+      status: safeJson['status']?.toString() ?? 'sent',
+      readAt: safeJson['read_at'] != null
+          ? parseDate(safeJson['read_at'])
+          : null,
       isMine: isMine,
-      edited: json['edited'] ?? false,
-      deleted: json['deleted'] ?? false,
+      edited: safeJson['edited'] == true,
+      deleted: safeJson['deleted'] == true,
     );
   }
 
@@ -115,6 +249,13 @@ class Message extends Equatable {
   bool get isDelivered => status == 'delivered';
   bool get isSending => status == 'sending';
   bool get hasError => status == 'error';
+
+  bool get isEdited => edited;
+
+  bool get isDeleted => deleted;
+
+  // Валидность сообщения
+  bool get isValid => id.isNotEmpty && id != '0' && chatId.isNotEmpty;
 
   // Копия с изменениями
   Message copyWith({
@@ -171,7 +312,9 @@ class Message extends Equatable {
     required String content,
   }) {
     return Message(
-      id: '0',
+      id: 'system_${DateTime
+          .now()
+          .millisecondsSinceEpoch}',
       chatId: chatId,
       sender: User.empty,
       content: content,
@@ -181,12 +324,89 @@ class Message extends Equatable {
     );
   }
 
+  // Временное сообщение
+  factory Message.temp({
+    required String chatId,
+    required User sender,
+    required String content,
+    String? replyTo,
+  }) {
+    return Message(
+      id: 'temp_${DateTime
+          .now()
+          .millisecondsSinceEpoch}',
+      chatId: chatId,
+      sender: sender,
+      content: content,
+      messageType: 'text',
+      createdAt: DateTime.now(),
+      status: 'sending',
+      isMine: true,
+      replyTo: replyTo,
+    );
+  }
+
+  // Сообщение об ошибке
+  factory Message.error({
+    required String chatId,
+    required User sender,
+    required String content,
+    String? error,
+  }) {
+    return Message(
+      id: 'error_${DateTime
+          .now()
+          .millisecondsSinceEpoch}',
+      chatId: chatId,
+      sender: sender,
+      content: error != null ? '$content (Ошибка: $error)' : content,
+      messageType: 'text',
+      createdAt: DateTime.now(),
+      status: 'error',
+      isMine: true,
+    );
+  }
+
+  // Для отладки
+  @override
+  String toString() {
+    return 'Message{id: $id, chatId: $chatId, sender: ${sender
+        .username}, content: "${content.length > 20 ? '${content.substring(
+        0, 20)}...' : content}", isMine: $isMine, createdAt: $createdAt}';
+  }
+
   @override
   List<Object?> get props => [
     id,
     chatId,
     sender.id,
     content,
+    messageType,
     createdAt,
+    status,
+    isMine,
   ];
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+          other is Message &&
+              runtimeType == other.runtimeType &&
+              id == other.id &&
+              chatId == other.chatId &&
+              sender.id == other.sender.id &&
+              content == other.content &&
+              messageType == other.messageType &&
+              createdAt == other.createdAt &&
+              isMine == other.isMine;
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      chatId.hashCode ^
+      sender.id.hashCode ^
+      content.hashCode ^
+      messageType.hashCode ^
+      createdAt.hashCode ^
+      isMine.hashCode;
 }

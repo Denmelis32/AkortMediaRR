@@ -1,15 +1,14 @@
 import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import '../../../core/models/chat.dart';
 import '../../../core/models/user_model.dart';
 import '../../../services/auth_service.dart';
 import '../../../services/chat_service.dart';
+import '../../../providers/chat_providers/chat_provider.dart';
 import '../chat_detail_pages/chat_detail_page.dart';
-
-// =================================================================
-// 📱 ГЛАВНЫЙ ЭКРАН ЧАТА (APPLE Cupertino СТИЛЬ)
-// =================================================================
+import 'new_chat_screen.dart';
 
 class ChatPage extends StatefulWidget {
   const ChatPage({super.key});
@@ -30,6 +29,9 @@ class _ChatPageState extends State<ChatPage> {
   bool _isLoading = false;
   String _errorMessage = '';
   List<Chat> _chats = [];
+  List<Chat> _publicChannels = [];
+  int _currentTab = 0;
+  late ChatProvider _chatProvider;
   StreamSubscription<List<Chat>>? _chatsSubscription;
 
   @override
@@ -42,6 +44,7 @@ class _ChatPageState extends State<ChatPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _isMobileLayout = MediaQuery.of(context).size.width < 768;
+    _chatProvider = Provider.of<ChatProvider>(context, listen: false);
   }
 
   @override
@@ -58,30 +61,16 @@ class _ChatPageState extends State<ChatPage> {
     });
 
     try {
-      // Используем Singleton экземпляр ChatService
       _chatService = ChatService();
-
-      // Получаем текущего пользователя
       _currentUser = await AuthService.getUser();
 
       if (_currentUser == null) {
-        throw Exception('Пользователь не авторизован. Пожалуйста, войдите снова.');
+        throw Exception('Пользователь не авторизован');
       }
 
-      print('👤 Current user ID: ${_currentUser?.id}');
-      print('👤 Current user email: ${_currentUser?.email}');
-
-      // Загружаем чаты
-      await _loadChats();
-
-      // Подписываемся на обновления чатов
-      _chatsSubscription = _chatService.chatsStream.listen((chats) {
-        if (mounted) {
-          setState(() {
-            _chats = chats;
-          });
-        }
-      });
+      await _chatProvider.loadChats();
+      _chats = _chatProvider.chats;
+      await _loadPublicChannels();
 
       setState(() {
         _isInitialized = true;
@@ -97,28 +86,26 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
-  Future<void> _loadChats() async {
+  Future<void> _loadPublicChannels() async {
     try {
-      print('📋 Loading chats for user: ${_currentUser?.id}');
-      final chats = await _chatService.getChats();
-      if (mounted) {
-        setState(() {
-          _chats = chats;
-        });
-      }
-      print('✅ Chats loaded: ${chats.length}');
+      final channels = await _chatProvider.getPublicChannels(limit: 20);
+      setState(() {
+        _publicChannels = channels;
+      });
     } catch (e) {
-      print('❌ Error loading chats: ${e.toString()}');
-      if (mounted) {
-        setState(() {
-          _errorMessage = 'Ошибка загрузки чатов: ${e.toString()}';
-        });
-      }
+      print('❌ Error loading public channels: $e');
     }
   }
 
   Future<void> _refreshChats() async {
-    await _loadChats();
+    if (_currentTab == 0) {
+      await _chatProvider.loadChats();
+      setState(() {
+        _chats = _chatProvider.chats;
+      });
+    } else {
+      await _loadPublicChannels();
+    }
   }
 
   Widget _buildLoadingScreen() {
@@ -128,9 +115,7 @@ class _ChatPageState extends State<ChatPage> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const CupertinoActivityIndicator(
-              radius: 16,
-            ),
+            const CupertinoActivityIndicator(radius: 16),
             const SizedBox(height: 16),
             Text(
               'Загрузка чатов...',
@@ -171,7 +156,7 @@ class _ChatPageState extends State<ChatPage> {
               ),
               const SizedBox(height: 24),
               CupertinoButton(
-                onPressed: () => _initializeChat(),
+                onPressed: _initializeChat,
                 color: CupertinoColors.systemBlue,
                 borderRadius: BorderRadius.circular(12),
                 child: const Text('Повторить'),
@@ -204,19 +189,47 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
-  // =================================================================
-  // 📱 МОБИЛЬНАЯ ВЕРСИЯ
-  // =================================================================
-
+  // ================= МОБИЛЬНАЯ ВЕРСИЯ =================
   Widget _buildMobileLayout() {
-    return CupertinoPageScaffold(
-      backgroundColor: CupertinoColors.systemGroupedBackground,
-      navigationBar: _buildNavigationBar(),
-      child: _buildMobileBody(),
+    return DefaultTabController(
+      length: 2,
+      child: CupertinoPageScaffold(
+        backgroundColor: CupertinoColors.systemGroupedBackground,
+        navigationBar: _buildMobileNavigationBar(),
+        child: Column(
+          children: [
+            Container(
+              color: CupertinoColors.secondarySystemGroupedBackground,
+              child: TabBar(
+                onTap: (index) {
+                  setState(() {
+                    _currentTab = index;
+                  });
+                },
+                labelColor: CupertinoColors.systemBlue,
+                unselectedLabelColor: CupertinoColors.secondaryLabel,
+                indicatorColor: CupertinoColors.systemBlue,
+                tabs: const [
+                  Tab(text: 'Мои чаты'),
+                  Tab(text: 'Публичные'),
+                ],
+              ),
+            ),
+            Expanded(
+              child: TabBarView(
+                children: [
+                  _buildChatsList(_chats, isPublic: false),
+                  _buildChatsList(_publicChannels, isPublic: true),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
-  CupertinoNavigationBar _buildNavigationBar() {
+  CupertinoNavigationBar _buildMobileNavigationBar() {
     return CupertinoNavigationBar(
       backgroundColor: CupertinoColors.secondarySystemGroupedBackground,
       border: const Border(bottom: BorderSide.none),
@@ -257,10 +270,10 @@ class _ChatPageState extends State<ChatPage> {
           ),
         ),
       )
-          : const Text(
-        'Сообщения',
-        style: TextStyle(
-          fontSize: 22,
+          : Text(
+        _currentTab == 0 ? 'Сообщения' : 'Публичные каналы',
+        style: const TextStyle(
+          fontSize: 17,
           fontWeight: FontWeight.w600,
         ),
       ),
@@ -310,82 +323,240 @@ class _ChatPageState extends State<ChatPage> {
     );
   }
 
-  Widget _buildMobileBody() {
-    final filteredChats = _getFilteredChats();
-
-    if (filteredChats.isEmpty && !_isLoading) {
-      return _buildEmptyChatList();
-    }
-
-    return CupertinoScrollbar(
-      child: CustomScrollView(
-        slivers: [
-          CupertinoSliverRefreshControl(
-            onRefresh: () => _refreshChats(),
+  // ================= ДЕСКТОП ВЕРСИЯ =================
+  Widget _buildDesktopLayout() {
+    return CupertinoPageScaffold(
+      backgroundColor: CupertinoColors.systemGroupedBackground,
+      navigationBar: CupertinoNavigationBar(
+        backgroundColor: CupertinoColors.secondarySystemGroupedBackground,
+        border: const Border(bottom: BorderSide.none),
+        middle: Text(
+          'Чаты',
+          style: const TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w600,
           ),
-          if (_isLoading && filteredChats.isEmpty)
-            const SliverFillRemaining(
-              child: Center(
-                child: CupertinoActivityIndicator(),
-              ),
-            )
-          else
-            SliverList(
-              delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                  final chat = filteredChats[index];
-                  return _buildChatListItem(chat);
-                },
-                childCount: filteredChats.length,
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CupertinoButton(
+              padding: EdgeInsets.zero,
+              onPressed: () => _startNewChat(context),
+              child: Icon(
+                CupertinoIcons.pencil_outline,
+                color: CupertinoColors.systemBlue,
               ),
             ),
-        ],
+            CupertinoButton(
+              padding: EdgeInsets.zero,
+              onPressed: () {
+                setState(() {
+                  _isSearching = true;
+                });
+              },
+              child: Icon(
+                CupertinoIcons.search,
+                color: CupertinoColors.systemBlue,
+              ),
+            ),
+          ],
+        ),
+      ),
+      child: SafeArea(
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 1200),
+          margin: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Сайдбар
+              Container(
+                width: 320,
+                margin: const EdgeInsets.only(top: 16),
+                decoration: BoxDecoration(
+                  color: CupertinoColors.secondarySystemGroupedBackground,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  children: [
+                    // Табы
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: CupertinoButton(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              borderRadius: BorderRadius.circular(10),
+                              color: _currentTab == 0
+                                  ? CupertinoColors.systemBlue.withOpacity(0.1)
+                                  : Colors.transparent,
+                              onPressed: () => setState(() => _currentTab = 0),
+                              child: Text(
+                                'Мои чаты',
+                                style: TextStyle(
+                                  color: _currentTab == 0
+                                      ? CupertinoColors.systemBlue
+                                      : CupertinoColors.secondaryLabel,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: CupertinoButton(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              borderRadius: BorderRadius.circular(10),
+                              color: _currentTab == 1
+                                  ? CupertinoColors.systemBlue.withOpacity(0.1)
+                                  : Colors.transparent,
+                              onPressed: () => setState(() => _currentTab = 1),
+                              child: Text(
+                                'Публичные',
+                                style: TextStyle(
+                                  color: _currentTab == 1
+                                      ? CupertinoColors.systemBlue
+                                      : CupertinoColors.secondaryLabel,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // Поиск
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: CupertinoTextField(
+                        controller: _searchController,
+                        placeholder: 'Поиск чатов...',
+                        prefix: Icon(
+                          CupertinoIcons.search,
+                          color: CupertinoColors.secondaryLabel.resolveFrom(
+                              context),
+                        ),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: CupertinoColors.secondarySystemBackground,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        onChanged: (value) {
+                          setState(() {
+                            _searchQuery = value;
+                          });
+                        },
+                        suffix: _searchQuery.isNotEmpty
+                            ? CupertinoButton(
+                          padding: EdgeInsets.zero,
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() {
+                              _searchQuery = '';
+                            });
+                          },
+                          child: Icon(
+                            CupertinoIcons.xmark_circle_fill,
+                            color: CupertinoColors.secondaryLabel.resolveFrom(
+                                context),
+                            size: 18,
+                          ),
+                        )
+                            : null,
+                      ),
+                    ),
+
+                    const SizedBox(height: 16),
+
+                    // Список чатов
+                    Expanded(
+                      child: _buildChatsList(
+                        _currentTab == 0 ? _chats : _publicChannels,
+                        isPublic: _currentTab == 1,
+                        isDesktop: true,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(width: 16),
+
+              // Основная область
+              Expanded(
+                child: Container(
+                  margin: const EdgeInsets.only(top: 16),
+                  decoration: BoxDecoration(
+                    color: CupertinoColors.secondarySystemGroupedBackground,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: _selectedChat != null
+                      ? ChatDetailPage(
+                    chat: _selectedChat!,
+                    currentUser: _currentUser!,
+                  )
+                      : _buildEmptyState(),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
 
-  Widget _buildChatListItem(Chat chat) {
-    final theme = Theme.of(context);
-    final isDarkMode = theme.brightness == Brightness.dark;
+  Widget _buildChatsList(List<Chat> chats,
+      {bool isPublic = false, bool isDesktop = false}) {
+    final filteredChats = _getFilteredChats(chats);
 
-    return CupertinoButton(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      onPressed: () => _openChatDetailMobile(context, chat),
-      pressedOpacity: 0.5,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          // Аватар чата
-          Container(
-            width: 56,
-            height: 56,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: chat.isGroup ?
-              CupertinoColors.systemPurple :
-              CupertinoColors.systemBlue,
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: chat.isGroup
-                    ? [Color(0xFF5856D6), Color(0xFFAF52DE)]
-                    : [CupertinoColors.systemBlue, Color(0xFF5AC8FA)],
-              ),
+    if (filteredChats.isEmpty && !_isLoading) {
+      return _buildEmptyChatList(isPublic: isPublic, isDesktop: isDesktop);
+    }
+
+    return RefreshIndicator.adaptive(
+      onRefresh: _refreshChats,
+      child: Scrollbar(
+        thumbVisibility: true,
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            CupertinoSliverRefreshControl(
+              onRefresh: () => _refreshChats(),
             ),
-            child: Center(
-              child: Text(
-                chat.name.isNotEmpty ? chat.name[0].toUpperCase() : '?',
-                style: const TextStyle(
-                  color: CupertinoColors.white,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w500,
+            if (_isLoading && filteredChats.isEmpty)
+              const SliverFillRemaining(
+                child: Center(child: CupertinoActivityIndicator()),
+              )
+            else
+              SliverList(
+                delegate: SliverChildBuilderDelegate(
+                      (context, index) {
+                    final chat = filteredChats[index];
+                    return isDesktop
+                        ? _buildDesktopChatListItem(chat, isPublic: isPublic)
+                        : _buildMobileChatListItem(chat, isPublic: isPublic);
+                  },
+                  childCount: filteredChats.length,
                 ),
               ),
-            ),
-          ),
-          const SizedBox(width: 16),
+          ],
+        ),
+      ),
+    );
+  }
 
-          // Информация о чате
+  Widget _buildMobileChatListItem(Chat chat, {bool isPublic = false}) {
+    return CupertinoButton(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      onPressed: () => _handleChatTap(chat, isPublic: isPublic),
+      pressedOpacity: 0.5,
+      child: Row(
+        children: [
+          _buildChatAvatar(chat),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -404,7 +575,7 @@ class _ChatPageState extends State<ChatPage> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    if (chat.lastMessageAt != null)
+                    if (chat.lastMessageAt != null && !isPublic)
                       Text(
                         _formatTime(chat.lastMessageAt!),
                         style: TextStyle(
@@ -416,7 +587,7 @@ class _ChatPageState extends State<ChatPage> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  _getChatPreview(chat),
+                  _getChatPreview(chat, isPublic: isPublic),
                   style: TextStyle(
                     color: CupertinoColors.secondaryLabel.resolveFrom(context),
                     fontSize: 15,
@@ -427,22 +598,17 @@ class _ChatPageState extends State<ChatPage> {
               ],
             ),
           ),
-
-          // Badge для непрочитанных сообщений
-          if (chat.unreadCount > 0)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: BoxDecoration(
-                color: CupertinoColors.systemRed,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                chat.unreadCount > 99 ? '99+' : chat.unreadCount.toString(),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
+          if (chat.unreadCount > 0 && !isPublic) _buildUnreadBadge(
+              chat.unreadCount),
+          if (isPublic && chat.isPublic && !chat.isMember)
+            CupertinoButton(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              onPressed: () => _joinPublicChannel(chat),
+              color: CupertinoColors.systemBlue,
+              borderRadius: BorderRadius.circular(15),
+              child: const Text(
+                'Войти',
+                style: TextStyle(fontSize: 13),
               ),
             ),
         ],
@@ -450,205 +616,25 @@ class _ChatPageState extends State<ChatPage> {
     );
   }
 
-  // =================================================================
-  // 🖥️ ДЕСКТОП ВЕРСИЯ
-  // =================================================================
-
-  Widget _buildDesktopLayout() {
-    return Scaffold(
-      backgroundColor: CupertinoColors.systemGroupedBackground,
-      body: Column(
-        children: [
-          // AppBar
-          Container(
-            height: 60,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            decoration: BoxDecoration(
-              color: CupertinoColors.secondarySystemGroupedBackground,
-              border: Border(
-                bottom: BorderSide(
-                  color: CupertinoColors.separator.resolveFrom(context),
-                  width: 0.5,
-                ),
-              ),
-            ),
-            child: Row(
-              children: [
-                const Text(
-                  'Сообщения',
-                  style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const Spacer(),
-                IconButton(
-                  icon: Icon(CupertinoIcons.pencil_outline),
-                  onPressed: () => _startNewChat(context),
-                ),
-                IconButton(
-                  icon: Icon(CupertinoIcons.search),
-                  onPressed: () {
-                    setState(() {
-                      _isSearching = true;
-                    });
-                  },
-                ),
-              ],
-            ),
-          ),
-
-          Expanded(
-            child: Row(
-              children: [
-                // Список чатов
-                Container(
-                  width: 380,
-                  decoration: BoxDecoration(
-                    color: CupertinoColors.secondarySystemGroupedBackground,
-                    border: Border(
-                      right: BorderSide(
-                        color: CupertinoColors.separator.resolveFrom(context),
-                        width: 0.5,
-                      ),
-                    ),
-                  ),
-                  child: _buildDesktopChatList(),
-                ),
-
-                // Детали чата
-                Expanded(
-                  child: _selectedChat != null
-                      ? ChatDetailPage(
-                    chat: _selectedChat!,
-                    currentUser: _currentUser!,
-                  )
-                      : _buildEmptyState(),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDesktopChatList() {
-    final filteredChats = _getFilteredChats();
-
-    if (filteredChats.isEmpty && !_isLoading) {
-      return _buildEmptyChatList();
-    }
-
-    return Column(
-      children: [
-        // Поиск (если включен)
-        if (_isSearching)
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(
-                  color: CupertinoColors.separator.resolveFrom(context),
-                  width: 0.5,
-                ),
-              ),
-            ),
-            child: Row(
-              children: [
-                IconButton(
-                  icon: Icon(CupertinoIcons.chevron_left),
-                  onPressed: () {
-                    setState(() {
-                      _isSearching = false;
-                      _searchQuery = '';
-                      _searchController.clear();
-                    });
-                  },
-                ),
-                Expanded(
-                  child: CupertinoTextField(
-                    controller: _searchController,
-                    autofocus: true,
-                    placeholder: 'Поиск',
-                    prefix: Icon(
-                      CupertinoIcons.search,
-                      color: CupertinoColors.secondaryLabel.resolveFrom(context),
-                    ),
-                    decoration: BoxDecoration(
-                      color: CupertinoColors.secondarySystemBackground,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    style: TextStyle(
-                      color: CupertinoColors.label.resolveFrom(context),
-                    ),
-                    onChanged: (value) {
-                      setState(() {
-                        _searchQuery = value;
-                      });
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-        Expanded(
-          child: CupertinoScrollbar(
-            child: ListView.builder(
-              itemCount: filteredChats.length,
-              itemBuilder: (context, index) {
-                final chat = filteredChats[index];
-                return _buildDesktopChatListItem(chat);
-              },
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildDesktopChatListItem(Chat chat) {
+  Widget _buildDesktopChatListItem(Chat chat, {bool isPublic = false}) {
     final isSelected = _selectedChat?.id == chat.id;
-    final theme = Theme.of(context);
 
     return CupertinoButton(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      onPressed: () => setState(() => _selectedChat = chat),
-      pressedOpacity: 0.5,
+      onPressed: () {
+        setState(() => _selectedChat = chat);
+        if (isPublic && chat.isPublic && !chat.isMember) {
+          _joinPublicChannel(chat);
+        }
+      },
       color: isSelected
           ? CupertinoColors.secondarySystemBackground
           : Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
       child: Row(
         children: [
-          // Аватар
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: chat.isGroup
-                    ? [Color(0xFF5856D6), Color(0xFFAF52DE)]
-                    : [CupertinoColors.systemBlue, Color(0xFF5AC8FA)],
-              ),
-            ),
-            child: Center(
-              child: Text(
-                chat.name.isNotEmpty ? chat.name[0].toUpperCase() : '?',
-                style: const TextStyle(
-                  color: CupertinoColors.white,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-          ),
+          _buildChatAvatar(chat, size: 40),
           const SizedBox(width: 12),
-
-          // Информация
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -660,14 +646,14 @@ class _ChatPageState extends State<ChatPage> {
                         chat.name,
                         style: TextStyle(
                           color: CupertinoColors.label.resolveFrom(context),
-                          fontSize: 16,
+                          fontSize: 15,
                           fontWeight: FontWeight.w500,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    if (chat.lastMessageAt != null)
+                    if (chat.lastMessageAt != null && !isPublic)
                       Text(
                         _formatTime(chat.lastMessageAt!),
                         style: TextStyle(
@@ -677,12 +663,12 @@ class _ChatPageState extends State<ChatPage> {
                       ),
                   ],
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 2),
                 Text(
-                  _getChatPreview(chat),
+                  _getChatPreview(chat, isPublic: isPublic),
                   style: TextStyle(
                     color: CupertinoColors.secondaryLabel.resolveFrom(context),
-                    fontSize: 14,
+                    fontSize: 13,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -690,22 +676,17 @@ class _ChatPageState extends State<ChatPage> {
               ],
             ),
           ),
-
-          // Badge для непрочитанных
-          if (chat.unreadCount > 0)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: CupertinoColors.systemRed,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                chat.unreadCount > 99 ? '99+' : chat.unreadCount.toString(),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
+          if (chat.unreadCount > 0 && !isPublic) _buildUnreadBadge(
+              chat.unreadCount),
+          if (isPublic && chat.isPublic && !chat.isMember)
+            CupertinoButton(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              onPressed: () => _joinPublicChannel(chat),
+              color: CupertinoColors.systemBlue,
+              borderRadius: BorderRadius.circular(12),
+              child: const Text(
+                'Войти',
+                style: TextStyle(fontSize: 12),
               ),
             ),
         ],
@@ -713,44 +694,135 @@ class _ChatPageState extends State<ChatPage> {
     );
   }
 
-  // =================================================================
-  // 🎨 ВСПОМОГАТЕЛЬНЫЕ ВИДЖЕТЫ
-  // =================================================================
+  // Метод для получения градиентных цветов
+  List<Color> _getGradientColors(Chat chat) {
+    if (chat.isGroup) return [const Color(0xFF5856D6), const Color(0xFFAF52DE)];
+    if (chat.isChannel)
+      return [const Color(0xFF34C759), const Color(0xFF32D74B)];
+    return [CupertinoColors.systemBlue, const Color(0xFF5AC8FA)];
+  }
 
-  Widget _buildEmptyState() {
+  // Метод для получения цвета чата
+  Color _getChatColor(Chat chat) {
+    if (chat.isGroup) return CupertinoColors.systemPurple;
+    if (chat.isChannel) return CupertinoColors.systemGreen;
+    return CupertinoColors.systemBlue;
+  }
+
+  Widget _buildChatAvatar(Chat chat, {double size = 56}) {
+    return Stack(
+      children: [
+        Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: _getGradientColors(chat),
+            ),
+          ),
+          child: Center(
+            child: chat.avatarUrl != null && chat.avatarUrl!.isNotEmpty
+                ? ClipRRect(
+              borderRadius: BorderRadius.circular(size / 2),
+              child: Image.network(
+                chat.avatarUrl!,
+                width: size,
+                height: size,
+                fit: BoxFit.cover,
+              ),
+            )
+                : Text(
+              chat.name.isNotEmpty ? chat.name[0].toUpperCase() : '?',
+              style: TextStyle(
+                color: CupertinoColors.white,
+                fontSize: size * 0.36,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          bottom: 0,
+          right: 0,
+          child: Container(
+            width: size * 0.36,
+            height: size * 0.36,
+            decoration: BoxDecoration(
+              color: CupertinoColors.systemBackground,
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: _getChatColor(chat),
+                width: 2,
+              ),
+            ),
+            child: Icon(
+              _getChatTypeIcon(chat.type),
+              size: size * 0.18,
+              color: _getChatColor(chat),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildUnreadBadge(int count) {
     return Container(
-      color: CupertinoColors.systemGroupedBackground,
-      child: Center(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: CupertinoColors.systemRed,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Text(
+        count > 99 ? '99+' : count.toString(),
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyChatList({bool isPublic = false, bool isDesktop = false}) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(
-              CupertinoIcons.chat_bubble,
-              size: 120,
+              isPublic ? CupertinoIcons.bookmark : CupertinoIcons.chat_bubble,
+              size: 64,
               color: CupertinoColors.tertiaryLabel.resolveFrom(context),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 16),
             Text(
-              'Сообщения',
+              isPublic ? 'Нет публичных каналов' : 'Нет сообщений',
               style: TextStyle(
                 color: CupertinoColors.label.resolveFrom(context),
-                fontSize: 28,
-                fontWeight: FontWeight.bold,
+                fontSize: 20,
+                fontWeight: FontWeight.w500,
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             Text(
-              'Начните общение с друзьями и коллегами',
+              isPublic
+                  ? 'Найдите интересные публичные каналы для общения'
+                  : 'Начните общение с друзьями и коллегами',
               style: TextStyle(
                 color: CupertinoColors.secondaryLabel.resolveFrom(context),
               ),
             ),
-            const SizedBox(height: 32),
+            const SizedBox(height: 24),
             CupertinoButton(
               onPressed: () => _startNewChat(context),
               color: CupertinoColors.systemBlue,
               borderRadius: BorderRadius.circular(12),
-              child: const Text('Новое сообщение'),
+              child: Text(isPublic ? 'Найти каналы' : 'Новое сообщение'),
             ),
           ],
         ),
@@ -758,205 +830,136 @@ class _ChatPageState extends State<ChatPage> {
     );
   }
 
-  Widget _buildEmptyChatList() {
+  Widget _buildEmptyState() {
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Icon(
             CupertinoIcons.chat_bubble,
-            size: 80,
+            size: 120,
             color: CupertinoColors.tertiaryLabel.resolveFrom(context),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 24),
           Text(
-            'Нет сообщений',
+            _currentTab == 0 ? 'Сообщения' : 'Публичные каналы',
             style: TextStyle(
               color: CupertinoColors.label.resolveFrom(context),
-              fontSize: 20,
-              fontWeight: FontWeight.w500,
+              fontSize: 28,
+              fontWeight: FontWeight.bold,
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
           Text(
-            'Начните общение с друзьями и коллегами',
+            _currentTab == 0
+                ? 'Начните общение с друзьями и коллегами'
+                : 'Найдите интересные публичные каналы',
             style: TextStyle(
               color: CupertinoColors.secondaryLabel.resolveFrom(context),
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 32),
           CupertinoButton(
             onPressed: () => _startNewChat(context),
             color: CupertinoColors.systemBlue,
             borderRadius: BorderRadius.circular(12),
-            child: const Text('Новое сообщение'),
+            child: Text(_currentTab == 0 ? 'Новое сообщение' : 'Найти каналы'),
           ),
         ],
       ),
     );
   }
 
-  // =================================================================
-  // 🛠 ФУНКЦИОНАЛЬНЫЕ МЕТОДЫ
-  // =================================================================
+  // ================= ВСПОМОГАТЕЛЬНЫЕ МЕТОДЫ =================
+  void _handleChatTap(Chat chat, {bool isPublic = false}) {
+    if (isPublic && chat.isPublic && !chat.isMember) {
+      _joinPublicChannel(chat);
+      return;
+    }
 
-  void _openChatDetailMobile(BuildContext context, Chat chat) {
-    Navigator.of(context).push(
-      CupertinoPageRoute(
-        builder: (context) => ChatDetailPage(
-          chat: chat,
-          currentUser: _currentUser!,
+    if (!chat.isValid) {
+      _showErrorDialog('Не удалось открыть чат');
+      return;
+    }
+
+    if (_isMobileLayout) {
+      Navigator.of(context).push(
+        CupertinoPageRoute(
+          builder: (context) =>
+              ChatDetailPage(
+                chat: chat,
+                currentUser: _currentUser!,
+              ),
         ),
-      ),
-    );
+      );
+    } else {
+      setState(() => _selectedChat = chat);
+    }
   }
 
-  void _startNewChat(BuildContext context) {
-    showCupertinoModalPopup(
-      context: context,
-      builder: (context) => CupertinoActionSheet(
-        title: const Text('Новое сообщение'),
-        message: const Text('Выберите тип чата'),
-        actions: [
-          CupertinoActionSheetAction(
-            onPressed: () {
-              Navigator.pop(context);
-              _createGroupChat();
-            },
-            child: const Text('Новая группа'),
-          ),
-          CupertinoActionSheetAction(
-            onPressed: () {
-              Navigator.pop(context);
-              _showComingSoon('Создание личных чатов');
-            },
-            child: const Text('Личный чат'),
-          ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(context),
-          isDefaultAction: true,
-          child: const Text('Отмена'),
-        ),
-      ),
-    );
-  }
-
-  void _createGroupChat() async {
+  Future<void> _joinPublicChannel(Chat chat) async {
     try {
       setState(() => _isLoading = true);
+      final success = await _chatProvider.joinChat(chat.id);
 
-      final chat = await _chatService.createChat(
-        type: 'group',
-        name: 'Новая группа',
-        description: 'Описание группы',
-      );
-
-      if (chat != null) {
-        print('✅ Group chat created successfully');
-        print('✅ Chat ID: ${chat.id}');
-        print('✅ Chat Name: ${chat.name}');
-
-        // Немедленно обновляем список чатов
-        await _loadChats();
-
-        if (_isMobileLayout) {
-          _openChatDetailMobile(context, chat);
-        } else {
-          setState(() => _selectedChat = chat);
+      if (success) {
+        await _refreshChats();
+        // Используем ScaffoldMessenger из контекста
+        if (mounted && ScaffoldMessenger
+            .of(context)
+            .mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Вы присоединились к каналу "${chat.name}"'),
+              backgroundColor: CupertinoColors.systemGreen,
+              duration: const Duration(seconds: 2),
+            ),
+          );
         }
-
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _showSuccess('Группа создана успешно');
-        });
+        _handleChatTap(chat);
       } else {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _showError('Не удалось создать группу');
-        });
+        _showError('Не удалось присоединиться к каналу');
       }
     } catch (e) {
-      print('❌ Error creating group chat: $e');
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _showError('Ошибка создания группы: ${e.toString()}');
-      });
+      _showError('Ошибка: ${e.toString()}');
     } finally {
       setState(() => _isLoading = false);
     }
   }
 
-  void _showComingSoon(String feature) {
-    showCupertinoDialog(
-      context: context,
-      builder: (context) => CupertinoAlertDialog(
-        title: const Text('Скоро'),
-        content: Text('$feature будет доступно в ближайшее время'),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('ОК'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showError(String message) {
-    if (!mounted) return;
-
-    try {
-      showCupertinoDialog(
-        context: context,
-        builder: (context) => CupertinoAlertDialog(
-          title: const Text('Ошибка'),
-          content: Text(message),
-          actions: [
-            CupertinoDialogAction(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('OK'),
-            ),
-          ],
+  void _startNewChat(BuildContext context) {
+    if (_currentTab == 1) {
+      setState(() => _isSearching = true);
+    } else {
+      Navigator.of(context).push(
+        CupertinoPageRoute(
+          builder: (context) =>
+              NewChatScreen(
+                currentUser: _currentUser!,
+                onChatCreated: (newChat) {
+                  _refreshChats();
+                  _handleChatTap(newChat);
+                },
+              ),
         ),
       );
-    } catch (e) {
-      print('❌ Error showing error dialog: $e');
     }
   }
 
-  void _showSuccess(String message) {
-    // Проверяем наличие контекста
-    if (!mounted) return;
+  List<Chat> _getFilteredChats(List<Chat> chats) {
+    List<Chat> filtered = List.from(chats);
 
-    try {
-      // Используем ScaffoldMessenger для показа SnackBar
-      ScaffoldMessenger.of(context).clearSnackBars(); // Очищаем предыдущие
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(message),
-          backgroundColor: Colors.green,
-          duration: const Duration(seconds: 2),
-          behavior: SnackBarBehavior.floating,
-          margin: const EdgeInsets.all(20),
-        ),
-      );
-    } catch (e) {
-      print('❌ Error showing success: $e');
-    }
-  }
-
-  List<Chat> _getFilteredChats() {
-    List<Chat> filtered = _chats;
-
-    // Фильтрация по поиску
     if (_searchQuery.isNotEmpty) {
       filtered = filtered.where((chat) {
         final name = chat.name.toLowerCase();
         final description = chat.description?.toLowerCase() ?? '';
+        final category = chat.category?.toLowerCase() ?? '';
         return name.contains(_searchQuery.toLowerCase()) ||
-            description.contains(_searchQuery.toLowerCase());
+            description.contains(_searchQuery.toLowerCase()) ||
+            category.contains(_searchQuery.toLowerCase());
       }).toList();
     }
 
-    // Сортировка: сначала чаты с непрочитанными, потом по времени последнего сообщения
     filtered.sort((a, b) {
       if (a.unreadCount > 0 && b.unreadCount == 0) return -1;
       if (a.unreadCount == 0 && b.unreadCount > 0) return 1;
@@ -966,15 +969,39 @@ class _ChatPageState extends State<ChatPage> {
     return filtered;
   }
 
-  String _getChatPreview(Chat chat) {
-    if (chat.isPrivate) {
-      return 'Приватный чат';
-    } else if (chat.isGroup) {
-      return 'Групповой чат • ${chat.participantsCount} участников';
-    } else if (chat.isChannel) {
-      return 'Канал • ${chat.participantsCount} подписчиков';
+  String _getChatPreview(Chat chat, {bool isPublic = false}) {
+    if (isPublic) {
+      if (chat.isChannel) {
+        return 'Канал • ${chat.participantsCount} участников${chat.category !=
+            null ? ' • ${chat.category}' : ''}';
+      } else if (chat.isGroup) {
+        return 'Группа • ${chat.participantsCount} участников${chat.isPublic
+            ? ' • Публичная'
+            : ' • Приватная'}';
+      }
+    } else {
+      if (chat.isPrivate) {
+        return 'Приватный чат';
+      } else if (chat.isGroup) {
+        return 'Групповой чат • ${chat.participantsCount} участников';
+      } else if (chat.isChannel) {
+        return 'Канал • ${chat.participantsCount} подписчиков';
+      }
     }
     return 'Начните общение';
+  }
+
+  IconData _getChatTypeIcon(String type) {
+    switch (type) {
+      case 'private':
+        return CupertinoIcons.person_fill;
+      case 'group':
+        return CupertinoIcons.reply;
+      case 'channel':
+        return CupertinoIcons.fullscreen_exit;
+      default:
+        return CupertinoIcons.chat_bubble_fill;
+    }
   }
 
   String _formatTime(DateTime time) {
@@ -991,5 +1018,42 @@ class _ChatPageState extends State<ChatPage> {
     } else {
       return '${time.day.toString().padLeft(2, '0')}.${time.month.toString().padLeft(2, '0')}.${time.year.toString().substring(2)}';
     }
+  }
+
+  void _showErrorDialog(String message) {
+    showCupertinoDialog(
+      context: context,
+      builder: (context) =>
+          CupertinoAlertDialog(
+            title: const Text('Ошибка'),
+            content: Text(message),
+            actions: [
+              CupertinoDialogAction(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('OK'),
+              ),
+            ],
+          ),
+    );
+  }
+
+  void _showError(String message) {
+    // Используем WidgetsBinding для безопасного показа SnackBar
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && ScaffoldMessenger
+          .of(context)
+          .mounted) {
+        ScaffoldMessenger.of(context).clearSnackBars();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(message),
+            backgroundColor: CupertinoColors.systemRed,
+            duration: const Duration(seconds: 2),
+            behavior: SnackBarBehavior.floating,
+            margin: const EdgeInsets.all(20),
+          ),
+        );
+      }
+    });
   }
 }

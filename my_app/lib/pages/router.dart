@@ -63,10 +63,7 @@ class AppRouter {
           final chatId = int.tryParse(state.pathParameters['chatId'] ?? '');
           if (chatId == null) {
             return Scaffold(
-              appBar: AppBar(
-                title: const Text('Ошибка'),
-              ),
-              body: const Center(
+              body: Center(
                 child: Text('Неверный ID чата'),
               ),
             );
@@ -83,10 +80,7 @@ class AppRouter {
 
           if (chat.id == 0) {
             return Scaffold(
-              appBar: AppBar(
-                title: const Text('Ошибка'),
-              ),
-              body: const Center(
+              body: Center(
                 child: Text('Чат не найден'),
               ),
             );
@@ -115,6 +109,7 @@ class AppRouter {
       ),
 
       // 🏠 Главная оболочка с табами (только для авторизованных)
+      // AppBar БУДЕТ В HomeShell
       ShellRoute(
         builder: (context, state, child) {
           // Асинхронная проверка авторизации
@@ -445,68 +440,115 @@ class AppRouter {
 
   // ➕ Модальное окно создания чата
   static Widget _buildCreateChatModal(BuildContext context) {
+    final isDesktop = MediaQuery
+        .of(context)
+        .size
+        .width > 768;
+
     return Material(
-        color: Colors.transparent,
-        child: Container(
-          margin: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(20),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(0.2),
-                blurRadius: 20,
-                spreadRadius: 2,
-              ),
-            ],
+      color: Colors.transparent,
+      child: Container(
+        margin: EdgeInsets.all(isDesktop ? 40 : 20),
+        decoration: BoxDecoration(
+          color: CupertinoDynamicColor.resolve(
+            CupertinoColors.systemBackground,
+            context,
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(20),
+          borderRadius: BorderRadius.circular(isDesktop ? 20 : 16),
+          boxShadow: [
+            BoxShadow(
+              color: CupertinoColors.black.withOpacity(0.2),
+              blurRadius: isDesktop ? 30 : 20,
+              spreadRadius: 2,
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Заголовок с кнопкой закрытия
+            Container(
+              padding: EdgeInsets.all(isDesktop ? 24 : 20),
+              child: Row(
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.close, color: Colors.black),
+                    onPressed: () => GoRouter.of(context).pop(),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Text(
+                      'Создать чат',
+                      style: TextStyle(
+                        fontSize: isDesktop ? 24 : 22,
+                        fontWeight: FontWeight.w600,
+                        color: CupertinoDynamicColor.resolve(
+                          CupertinoColors.label,
+                          context,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            Divider(height: 1, color: CupertinoColors.systemFill),
+
+            _buildModalOption(
+              context,
+              icon: CupertinoIcons.group,
+              title: 'Новая группа',
+              subtitle: 'Создать групповой чат',
+              onTap: () => _createGroupChat(context),
+              isDesktop: isDesktop,
+            ),
+
+            Divider(height: 1, color: CupertinoColors.systemFill),
+
+            _buildModalOption(
+              context,
+              icon: CupertinoIcons.person,
+              title: 'Личный чат',
+              subtitle: 'Начать приватную переписку',
+              onTap: () => _showComingSoon(context, 'Личные чаты'),
+              isDesktop: isDesktop,
+            ),
+
+            Divider(height: 1, color: CupertinoColors.systemFill),
+
+            _buildModalOption(
+              context,
+              icon: CupertinoIcons.bubble_right,
+              title: 'Канал',
+              subtitle: 'Создать канал для публикаций',
+              onTap: () => _showComingSoon(context, 'Каналы'),
+              isDesktop: isDesktop,
+            ),
+
+            const SizedBox(height: 8),
+
+            Padding(
+              padding: EdgeInsets.all(isDesktop ? 20 : 16),
+              child: CupertinoButton(
+                onPressed: () => GoRouter.of(context).pop(),
+                color: CupertinoColors.secondarySystemBackground,
+                borderRadius: BorderRadius.circular(isDesktop ? 12 : 10),
                 child: Text(
-                  'Создать чат',
+                  'Отмена',
                   style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.grey[800],
+                    fontSize: isDesktop ? 16 : 14,
+                    color: CupertinoDynamicColor.resolve(
+                      CupertinoColors.label,
+                      context,
+                    ),
                   ),
                 ),
               ),
-              Divider(height: 1, color: Colors.grey[300]),
-              _buildModalOption(
-                context,
-                icon: Icons.group,
-                title: 'Новая группа',
-                subtitle: 'Создать групповой чат',
-                onTap: () => _createGroupChat(context),
-              ),
-              Divider(height: 1, color: Colors.grey[300]),
-              _buildModalOption(
-                context,
-                icon: Icons.person,
-                title: 'Личный чат',
-                subtitle: 'Начать приватную переписку',
-                onTap: () => _showComingSoon(context, 'Личные чаты'),
-              ),
-              Divider(height: 1, color: Colors.grey[300]),
-              _buildModalOption(
-                context,
-                icon: Icons.broadcast_on_home,
-                title: 'Канал',
-                subtitle: 'Создать канал для публикаций',
-                onTap: () => _showComingSoon(context, 'Каналы'),
-              ),
-              const SizedBox(height: 8),
-              CupertinoButton(
-                onPressed: () => GoRouter.of(context).pop(),
-                child: const Text('Отмена'),
-              ),
-              const SizedBox(height: 16),
-            ],
-          ),
-        )
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -516,23 +558,33 @@ class AppRouter {
         required String title,
         required String subtitle,
         required VoidCallback onTap,
+        required bool isDesktop,
       }) {
     return CupertinoButton(
       onPressed: onTap,
       pressedOpacity: 0.7,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+      padding: EdgeInsets.symmetric(
+        horizontal: isDesktop ? 24 : 20,
+        vertical: isDesktop ? 20 : 16,
+      ),
       child: Row(
         children: [
           Container(
-            width: 44,
-            height: 44,
+            width: isDesktop ? 56 : 44,
+            height: isDesktop ? 56 : 44,
             decoration: BoxDecoration(
-              color: Colors.blue.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(12),
+              color: CupertinoColors.systemBlue.withOpacity(0.1),
+              borderRadius: BorderRadius.circular(isDesktop ? 16 : 12),
             ),
-            child: Icon(icon, color: Colors.blue, size: 24),
+            child: Icon(
+              icon,
+              color: CupertinoColors.systemBlue,
+              size: isDesktop ? 28 : 24,
+            ),
           ),
+
           const SizedBox(width: 16),
+
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -540,23 +592,37 @@ class AppRouter {
                 Text(
                   title,
                   style: TextStyle(
-                    fontSize: 17,
+                    fontSize: isDesktop ? 18 : 17,
                     fontWeight: FontWeight.w500,
-                    color: Colors.grey[800],
+                    color: CupertinoDynamicColor.resolve(
+                      CupertinoColors.label,
+                      context,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   subtitle,
                   style: TextStyle(
-                    fontSize: 14,
-                    color: Colors.grey[600],
+                    fontSize: isDesktop ? 15 : 14,
+                    color: CupertinoDynamicColor.resolve(
+                      CupertinoColors.secondaryLabel,
+                      context,
+                    ),
                   ),
                 ),
               ],
             ),
           ),
-          Icon(Icons.chevron_right, color: Colors.grey[400], size: 24),
+
+          Icon(
+            CupertinoIcons.chevron_right,
+            color: CupertinoDynamicColor.resolve(
+              CupertinoColors.tertiaryLabel,
+              context,
+            ),
+            size: isDesktop ? 24 : 20,
+          ),
         ],
       ),
     );
@@ -585,7 +651,7 @@ class AppRouter {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Ошибка создания группы: ${e.toString()}'),
-          backgroundColor: Colors.red,
+          backgroundColor: CupertinoColors.systemRed,
         ),
       );
     }
@@ -597,7 +663,7 @@ class AppRouter {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('$feature скоро будут доступны'),
-        backgroundColor: Colors.blue,
+        backgroundColor: CupertinoColors.systemBlue,
       ),
     );
   }
@@ -608,7 +674,6 @@ class AppRouter {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
     final chatProvider = Provider.of<ChatProvider>(context, listen: false);
     await authProvider.logout();
-    chatProvider.clearData();
 
     // Очищаем историю навигации и переходим на логин
     WidgetsBinding.instance.addPostFrameCallback((_) {

@@ -1,176 +1,332 @@
 import 'dart:convert';
-import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
+import 'dart:math';
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:my_app/core/models/auth_response.dart';
+import 'package:my_app/core/models/user_model.dart';
 
-import '../core/models/user_model.dart';
+import '../core/utils/storage_manager.dart';
 
 class AuthService {
-  static const String baseUrl = 'https://d5d8ck5m5sp3s32ve64i.a6hc9vya.apigw.yandexcloud.net';
-  static const int timeoutSeconds = 15;
+  static final AuthService _instance = AuthService._internal();
 
-  // Глобальная переменная для хранения текущего токена
-  static String? _currentToken;
+  factory AuthService() => _instance;
 
-  // 🎯 Вспомогательный метод для безопасного парсинга больших чисел
-  static String _safeParseId(dynamic value) {
-    if (value == null) return '0';
-    if (value is String) return value;
-    if (value is int) return value.toString();
-    if (value is double) return value.toInt().toString();
-    return value.toString();
+  static final Dio _dio = Dio(BaseOptions(
+    baseUrl: 'https://d5d8ck5m5sp3s32ve64i.a6hc9vya.apigw.yandexcloud.net',
+    connectTimeout: const Duration(seconds: 30),
+    receiveTimeout: const Duration(seconds: 30),
+    headers: {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+    },
+  ));
+
+  late StorageManager _storageManager;
+  bool _isInitialized = false;
+  User? _currentUser;
+
+  AuthService._internal() {
+    _init();
   }
 
-  // 🎯 Получение токена
-  static Future<String?> getToken() async {
+  Future<void> _init() async {
     try {
-      // Сначала проверяем кэшированный токен
-      if (_currentToken != null && _currentToken!.isNotEmpty) {
-        print('✅ Token from cache: ${_maskToken(_currentToken!)}');
-        return _currentToken;
+      if (kDebugMode) {
+        print('🔧 Initializing AuthService...');
       }
 
-      final prefs = await SharedPreferences.getInstance();
-      String? token = prefs.getString('auth_token');
+      _storageManager = StorageManager();
 
-      if (token != null && token.isNotEmpty) {
-        _currentToken = token; // Кэшируем токен
-        print('✅ Token found in storage: ${_maskToken(token)}');
-        return token;
-      }
-
-      print('❌ No token found');
-      return null;
-    } catch (e) {
-      print('❌ Error getting token: $e');
-      return null;
-    }
-  }
-
-  // 🎯 Сохранение токена
-  static Future<void> saveToken(String token) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('auth_token', token);
-      _currentToken = token; // Обновляем кэшированный токен
-
-      print('✅ Token saved: ${_maskToken(token)}');
-
-      // Уведомляем другие сервисы об обновлении токена
-      _notifyTokenUpdate(token);
-    } catch (e) {
-      print('❌ Error saving token: $e');
-    }
-  }
-
-  // 🎯 Уведомление других сервисов об обновлении токена
-  static void _notifyTokenUpdate(String token) {
-    // Здесь можно добавить уведомление других сервисов
-    // Например: ChatApi.setAuthToken(token);
-    print('🔔 Token updated, notifying services...');
-  }
-
-  // 🎯 Маскировка токена для логов
-  static String _maskToken(String token) {
-    if (token.length <= 10) return '***';
-    return '${token.substring(0, 10)}...';
-  }
-
-  // 🎯 Сохранение данных пользователя
-  static Future<void> saveUser(Map<String, dynamic> user) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-
-      // Принудительно конвертируем ID в String перед сохранением
-      final userToSave = Map<String, dynamic>.from(user);
-      if (userToSave.containsKey('id')) {
-        userToSave['id'] = _safeParseId(userToSave['id']);
-        print('💾 Saving user ID as String: ${userToSave['id']} (Type: ${userToSave['id'].runtimeType})');
-      }
-
-      // Также конвертируем другие большие числа
-      final keysToConvert = ['id', 'created_by', 'user_id', 'owner_id'];
-      for (var key in keysToConvert) {
-        if (userToSave.containsKey(key)) {
-          final value = userToSave[key];
-          if (value is num && value > 9007199254740991) {
-            userToSave[key] = value.toString();
-            print('🔄 Converted $key from $value to ${userToSave[key]}');
+      // Добавляем интерцептор для логирования
+      _dio.interceptors.add(InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (kDebugMode) {
+            print('📤 ${options.method} ${options.baseUrl}${options.path}');
+            if (options.data != null) {
+              print('📦 Body: ${options.data}');
+            }
           }
+          handler.next(options);
+        },
+        onResponse: (response, handler) {
+          if (kDebugMode) {
+            print('✅ Response ${response.statusCode}: ${response.requestOptions
+                .path}');
+          }
+          handler.next(response);
+        },
+        onError: (error, handler) {
+          if (kDebugMode) {
+            print('❌ Dio error: ${error.type}');
+            print('❌ Error message: ${error.message}');
+            if (error.response != null) {
+              print('❌ Response status: ${error.response!.statusCode}');
+              print('❌ Response data: ${error.response!.data}');
+            }
+          }
+          handler.next(error);
+        },
+      ));
+
+      _isInitialized = true;
+
+      if (kDebugMode) {
+        print('✅ AuthService initialized successfully');
+      }
+    } catch (e) {
+      print('❌ Error initializing AuthService: $e');
+      rethrow;
+    }
+  }
+
+  // ========== ОСНОВНЫЕ МЕТОДЫ ==========
+
+  // 🎯 Регистрация пользователя
+  static Future<AuthResponse> register({
+    required String username,
+    required String email,
+    required String password,
+    String? firstName,
+    String? lastName,
+    String? phone,
+  }) async {
+    try {
+      final instance = AuthService();
+      await instance._ensureInitialized();
+
+      if (kDebugMode) {
+        print('👤 Registering user: $email');
+      }
+
+      final response = await _dio.post('/auth/register', data: {
+        'username': username,
+        'email': email,
+        'password': password,
+        if (firstName != null) 'first_name': firstName,
+        if (lastName != null) 'last_name': lastName,
+        if (phone != null) 'phone': phone,
+      });
+
+      final authResponse = AuthResponse.fromJson(response.data);
+
+      if (authResponse.success) {
+        // Сохраняем токен и пользователя
+        if (authResponse.token != null) {
+          await instance._storageManager.saveToken(authResponse.token!);
+        }
+
+        if (authResponse.user != null) {
+          await instance._storageManager.saveUser(authResponse.user!.toJson());
+          instance._currentUser = authResponse.user;
+        }
+
+        if (kDebugMode) {
+          print('✅ Registration successful');
+          print('👤 User ID: ${authResponse.user?.id}');
+          print('🔑 Token saved: ${authResponse.token != null}');
         }
       }
 
-      final jsonString = json.encode(userToSave);
-      await prefs.setString('user_data', jsonString);
+      return authResponse;
+    } on DioException catch (e) {
+      print('❌ Registration error: ${e.message}');
 
-      // Сохраняем ключевые поля отдельно для надежности
-      if (user['id'] != null) {
-        final idString = _safeParseId(user['id']);
-        await prefs.setString('user_id', idString);
-        print('💾 Saved user_id separately: $idString');
-      }
-      if (user['email'] != null) {
-        await prefs.setString('user_email', user['email'].toString());
+      // Парсим ошибку из ответа
+      String errorMessage = 'Network error';
+      if (e.response != null && e.response!.data != null) {
+        final errorData = e.response!.data as Map<String, dynamic>;
+        errorMessage =
+            errorData['message'] ?? errorData['error'] ?? e.message ??
+                'Unknown error';
       }
 
-      print('✅ User data saved: ${user['email'] ?? 'Unknown'}');
+      return AuthResponse(
+        success: false,
+        message: errorMessage,
+      );
     } catch (e) {
-      print('❌ Error saving user: $e');
+      print('❌ Unexpected registration error: $e');
+      return AuthResponse(
+        success: false,
+        message: 'Unexpected error: $e',
+      );
     }
   }
 
-  // 🎯 Получение данных пользователя
+  // 🎯 Вход пользователя
+  static Future<AuthResponse> login({
+    required String email,
+    required String password,
+  }) async {
+    try {
+      final instance = AuthService();
+      await instance._ensureInitialized();
+
+      if (kDebugMode) {
+        print('🔐 Logging in user: $email');
+      }
+
+      final response = await _dio.post('/auth/login', data: {
+        'email': email,
+        'password': password,
+      });
+
+      final authResponse = AuthResponse.fromJson(response.data);
+
+      if (authResponse.success) {
+        // Сохраняем токен и пользователя
+        if (authResponse.token != null) {
+          await instance._storageManager.saveToken(authResponse.token!);
+        }
+
+        if (authResponse.user != null) {
+          await instance._storageManager.saveUser(authResponse.user!.toJson());
+          instance._currentUser = authResponse.user;
+        }
+
+        if (kDebugMode) {
+          print('✅ Login successful');
+          print('👤 User ID: ${authResponse.user?.id}');
+          print('🔑 Token saved: ${authResponse.token != null}');
+        }
+      } else {
+        if (kDebugMode) {
+          print('❌ Login failed: ${authResponse.message}');
+        }
+      }
+
+      return authResponse;
+    } on DioException catch (e) {
+      print('❌ Login error: ${e.message}');
+
+      // Парсим ошибку из ответа
+      String errorMessage = 'Network error';
+      if (e.response != null && e.response!.data != null) {
+        final errorData = e.response!.data as Map<String, dynamic>;
+        errorMessage =
+            errorData['message'] ?? errorData['error'] ?? e.message ??
+                'Unknown error';
+      }
+
+      return AuthResponse(
+        success: false,
+        message: errorMessage,
+      );
+    } catch (e) {
+      print('❌ Unexpected login error: $e');
+      return AuthResponse(
+        success: false,
+        message: 'Unexpected error: $e',
+      );
+    }
+  }
+
+  // 🎯 Выход пользователя
+  static Future<bool> logout() async {
+    try {
+      final instance = AuthService();
+      await instance._ensureInitialized();
+
+      if (kDebugMode) {
+        print('🚪 Logging out user...');
+      }
+
+      // Очищаем токен и данные пользователя
+      await instance._storageManager.removeToken();
+      await instance._storageManager.removeUser();
+      instance._currentUser = null;
+
+      if (kDebugMode) {
+        print('✅ Logout successful');
+      }
+
+      return true;
+    } catch (e) {
+      print('❌ Logout error: $e');
+      return false;
+    }
+  }
+
+  // 🎯 Получить текущего пользователя
   static Future<User?> getUser() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final userData = prefs.getString('user_data');
+      final instance = AuthService();
+      await instance._ensureInitialized();
 
-      if (userData != null) {
-        print('👤 Raw user data from storage: $userData');
-
-        // Парсим с обработкой больших чисел
-        final userJson = json.decode(
-          userData,
-          reviver: (key, value) {
-            // Для ID и других больших чисел используем String
-            if ((key == 'id' || key == 'created_by' || key == 'user_id' || key == 'owner_id') &&
-                value is num && value > 9007199254740991) {
-              print('🔄 Converting large $key: $value -> ${value.toString()}');
-              return value.toString();
-            }
-            return value;
-          },
-        ) as Map<String, dynamic>;
-
-        // Принудительно конвертируем ID в String для гарантии
-        if (userJson.containsKey('id')) {
-          userJson['id'] = _safeParseId(userJson['id']);
+      // Возвращаем кэшированного пользователя если есть
+      if (instance._currentUser != null) {
+        if (kDebugMode) {
+          print('👤 Returning cached user: ${instance._currentUser!.email}');
         }
-
-        print('👤 User loaded - ID: ${userJson['id']}, Type: ${userJson['id'].runtimeType}');
-
-        return User.fromJson(userJson);
+        return instance._currentUser;
       }
 
-      print('👤 No user data found in storage');
-      return null;
+      // Загружаем из хранилища
+      final userData = await instance._storageManager.getUser();
+
+      if (userData != null) {
+        try {
+          instance._currentUser = User.fromJson(userData);
+
+          if (kDebugMode) {
+            print(
+                '👤 User loaded from storage: ${instance._currentUser!.email}');
+            print('👤 User ID: ${instance._currentUser!.id}, Type: ${instance
+                ._currentUser!.id.runtimeType}');
+          }
+        } catch (e) {
+          print('❌ Error parsing user from storage: $e');
+          instance._currentUser = null;
+        }
+      } else {
+        if (kDebugMode) {
+          print('👤 No user found in storage');
+        }
+      }
+
+      return instance._currentUser;
     } catch (e) {
       print('❌ Error getting user: $e');
       return null;
     }
   }
 
-  // 🎯 Проверка авторизации
+  // 🎯 Получить токен
+  static Future<String?> getToken() async {
+    try {
+      final instance = AuthService();
+      await instance._ensureInitialized();
+
+      final token = await instance._storageManager.getToken();
+
+      if (kDebugMode) {
+        print('🔑 Token found: ${token != null && token.isNotEmpty}');
+        if (token != null && token.isNotEmpty) {
+          print('🔑 Token preview: ${token.substring(
+              0, min(token.length, 50))}...');
+        }
+      }
+
+      return token;
+    } catch (e) {
+      print('❌ Error getting token: $e');
+      return null;
+    }
+  }
+
+  // 🎯 Проверить авторизацию
   static Future<bool> isLoggedIn() async {
     try {
       final token = await getToken();
       final user = await getUser();
 
       final isLoggedIn = token != null && token.isNotEmpty && user != null;
-      print('🔐 Login status: $isLoggedIn');
 
-      if (isLoggedIn) {
-        print('   👤 User: ${user.email}');
-        print('   🆔 ID: ${user.id} (Type: ${user.id.runtimeType})');
+      if (kDebugMode) {
+        print('🔐 User logged in: $isLoggedIn');
+        print('🔐 Token exists: ${token != null && token.isNotEmpty}');
+        print('🔐 User exists: ${user != null}');
       }
 
       return isLoggedIn;
@@ -180,327 +336,373 @@ class AuthService {
     }
   }
 
-  // 🎯 Вход в систему
-  static Future<Map<String, dynamic>> login(String email, String password) async {
+  // 🎯 Получить информацию о текущем пользователе с сервера
+  static Future<AuthResponse> getMe() async {
     try {
-      print('🔐 Attempting login for: $email');
+      final instance = AuthService();
+      await instance._ensureInitialized();
 
-      final response = await http.post(
-        Uri.parse('$baseUrl/auth/login'),
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: json.encode({
-          'email': email.trim().toLowerCase(),
-          'password': password,
-        }),
-      ).timeout(const Duration(seconds: timeoutSeconds));
+      final token = await getToken();
 
-      print('📡 Login response: ${response.statusCode}');
-
-      final responseBody = response.body;
-      print('📦 Response body: $responseBody');
-
-      if (response.statusCode == 200) {
-        final data = json.decode(
-          responseBody,
-          reviver: (key, value) {
-            // Для больших чисел используем String
-            if ((key == 'id' || key == 'created_by' || key == 'user_id') &&
-                value is num && value > 9007199254740991) {
-              return value.toString();
-            }
-            return value;
-          },
-        ) as Map<String, dynamic>;
-
-        if (data['success'] == true) {
-          // Сохраняем токен
-          if (data['data']?['token'] != null) {
-            await saveToken(data['data']['token']);
-          }
-
-          // Сохраняем данные пользователя
-          if (data['data']?['user'] != null) {
-            final userData = Map<String, dynamic>.from(data['data']['user'] as Map<String, dynamic>);
-            // Гарантируем, что ID как String
-            if (userData.containsKey('id')) {
-              userData['id'] = _safeParseId(userData['id']);
-            }
-            await saveUser(userData);
-          }
-
-          print('✅ Login successful');
-          print('✅ User ID saved as: ${data['data']?['user']?['id']}');
-
-          return data;
-        } else {
-          throw Exception(data['error'] ?? data['message'] ?? 'Login failed');
-        }
-      } else {
-        final errorData = json.decode(responseBody);
-        throw Exception(
-            errorData['error'] ?? errorData['message'] ?? 'Ошибка входа: ${response.statusCode}');
+      if (token == null || token.isEmpty) {
+        return AuthResponse(
+          success: false,
+          message: 'No authentication token',
+        );
       }
-    } on http.ClientException catch (e) {
-      print('❌ Network error: $e');
-      throw Exception('Проблема с подключением к серверу. Проверьте интернет.');
-    } on Exception catch (e) {
-      print('❌ Login error: $e');
-      rethrow;
+
+      if (kDebugMode) {
+        print('👤 Getting current user info from server...');
+      }
+
+      final response = await _dio.get('/auth/me', options: Options(
+          headers: {'Authorization': 'Bearer $token'}
+      ));
+
+      final authResponse = AuthResponse.fromJson(response.data);
+
+      if (authResponse.success && authResponse.user != null) {
+        // Обновляем пользователя в хранилище
+        await instance._storageManager.saveUser(authResponse.user!.toJson());
+        instance._currentUser = authResponse.user;
+
+        if (kDebugMode) {
+          print('✅ User info updated from server');
+          print('👤 User ID: ${authResponse.user!.id}');
+        }
+      }
+
+      return authResponse;
+    } on DioException catch (e) {
+      print('❌ Get me error: ${e.message}');
+
+      // Если 401 - токен недействителен
+      if (e.response?.statusCode == 401) {
+        print('🔐 Token invalid, logging out...');
+        await logout();
+      }
+
+      String errorMessage = 'Network error';
+      if (e.response != null && e.response!.data != null) {
+        final errorData = e.response!.data as Map<String, dynamic>;
+        errorMessage =
+            errorData['message'] ?? errorData['error'] ?? e.message ??
+                'Unknown error';
+      }
+
+      return AuthResponse(
+        success: false,
+        message: errorMessage,
+      );
+    } catch (e) {
+      print('❌ Unexpected get me error: $e');
+      return AuthResponse(
+        success: false,
+        message: 'Unexpected error: $e',
+      );
     }
   }
 
-  // 🎯 Регистрация пользователя
-  static Future<Map<String, dynamic>> register(
-      String email, String password, {
-        String? username,
-        String? fullName,
-        String? phone,
-      }) async {
-    try {
-      print('📝 Attempting registration for: $email');
-
-      final Map<String, dynamic> requestBody = {
-        'email': email.trim().toLowerCase(),
-        'password': password,
-      };
-
-      // Добавляем опциональные поля
-      if (username != null && username.isNotEmpty) {
-        requestBody['username'] = username;
-      }
-      if (fullName != null && fullName.isNotEmpty) {
-        requestBody['full_name'] = fullName;
-      }
-      if (phone != null && phone.isNotEmpty) {
-        requestBody['phone'] = phone;
-      }
-
-      final response = await http.post(
-        Uri.parse('$baseUrl/auth/register'),
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: json.encode(requestBody),
-      ).timeout(const Duration(seconds: timeoutSeconds));
-
-      print('📡 Registration response: ${response.statusCode}');
-      print('📦 Response body: ${response.body}');
-
-      if (response.statusCode == 200) {
-        final data = json.decode(
-          response.body,
-          reviver: (key, value) {
-            if ((key == 'id' || key == 'created_by') &&
-                value is num && value > 9007199254740991) {
-              return value.toString();
-            }
-            return value;
-          },
-        ) as Map<String, dynamic>;
-
-        if (data['success'] == true) {
-          // Сохраняем токен
-          if (data['data']?['token'] != null) {
-            await saveToken(data['data']['token']);
-          }
-
-          // Сохраняем данные пользователя
-          if (data['data']?['user'] != null) {
-            final userData = Map<String, dynamic>.from(data['data']['user'] as Map<String, dynamic>);
-            if (userData.containsKey('id')) {
-              userData['id'] = _safeParseId(userData['id']);
-            }
-            await saveUser(userData);
-          }
-
-          print('✅ Registration successful');
-          return data;
-        } else {
-          throw Exception(data['error'] ?? data['message'] ?? 'Registration failed');
-        }
-      } else if (response.statusCode == 409) {
-        throw Exception('Пользователь с таким email уже существует');
-      } else {
-        final errorData = json.decode(response.body);
-        throw Exception(
-            errorData['error'] ?? errorData['message'] ?? 'Ошибка регистрации: ${response.statusCode}');
-      }
-    } on http.ClientException catch (e) {
-      print('❌ Network error: $e');
-      throw Exception('Проблема с подключением к серверу. Проверьте интернет.');
-    } on Exception catch (e) {
-      print('❌ Register error: $e');
-      rethrow;
-    }
-  }
-
-  // 🎯 Получение информации о текущем пользователе с сервера
-  static Future<Map<String, dynamic>> getCurrentUserFromServer() async {
+  // 🎯 Валидация токена
+  static Future<bool> validateToken() async {
     try {
       final token = await getToken();
-      if (token == null) {
-        throw Exception('Не авторизован');
-      }
 
-      print('👤 Getting current user info from server');
-
-      final response = await http.get(
-        Uri.parse('$baseUrl/auth/me'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-      ).timeout(const Duration(seconds: timeoutSeconds));
-
-      print('📡 User info response: ${response.statusCode}');
-
-      if (response.statusCode == 200) {
-        final data = json.decode(
-          response.body,
-          reviver: (key, value) {
-            if ((key == 'id' || key == 'created_by') &&
-                value is num && value > 9007199254740991) {
-              return value.toString();
-            }
-            return value;
-          },
-        ) as Map<String, dynamic>;
-
-        if (data['success'] == true && data['data']?['user'] != null) {
-          final userData = Map<String, dynamic>.from(data['data']['user'] as Map<String, dynamic>);
-          if (userData.containsKey('id')) {
-            userData['id'] = _safeParseId(userData['id']);
-          }
-          await saveUser(userData);
-          print('✅ User info updated from server');
-          print('✅ User ID: ${userData['id']} (Type: ${userData['id'].runtimeType})');
-          return userData;
-        } else {
-          throw Exception(data['error'] ?? data['message'] ?? 'Failed to get user info');
+      if (token == null || token.isEmpty) {
+        if (kDebugMode) {
+          print('🔐 No token to validate');
         }
-      } else if (response.statusCode == 401) {
-        await logout();
-        throw Exception('Сессия истекла. Пожалуйста, войдите снова.');
-      } else {
-        final errorData = json.decode(response.body);
-        throw Exception(
-            errorData['error'] ?? errorData['message'] ?? 'Ошибка получения информации о пользователе');
+        return false;
       }
-    } on http.ClientException catch (e) {
-      print('❌ Network error: $e');
-      throw Exception('Проблема с подключением к серверу.');
-    } on Exception catch (e) {
-      print('❌ Error getting user info: $e');
-      rethrow;
-    }
-  }
 
-  // 🎯 Выход из системы
-  static Future<void> logout() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove('auth_token');
-      await prefs.remove('user_data');
-      await prefs.remove('user_id');
-      await prefs.remove('user_email');
+      if (kDebugMode) {
+        print('🔐 Validating token...');
+      }
 
-      // Очищаем кэшированный токен
-      _currentToken = null;
+      final response = await _dio.get('/auth/me', options: Options(
+          headers: {'Authorization': 'Bearer $token'}
+      ));
 
-      print('✅ Logout successful - all tokens cleared');
+      final isValid = response.data['success'] == true;
+
+      if (kDebugMode) {
+        print('🔐 Token validation result: $isValid');
+      }
+
+      return isValid;
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401) {
+        if (kDebugMode) {
+          print('🔐 Token is invalid (401)');
+        }
+        return false;
+      }
+
+      if (kDebugMode) {
+        print('❌ Token validation error: ${e.message}');
+      }
+      return false;
     } catch (e) {
-      print('❌ Logout error: $e');
+      if (kDebugMode) {
+        print('❌ Unexpected token validation error: $e');
+      }
+      return false;
     }
   }
 
-  // 🎯 Проверка доступности API
+  // 🎯 Инициализация токена при запуске
+  static Future<void> initializeTokenOnStartup() async {
+    try {
+      final instance = AuthService();
+      await instance._ensureInitialized();
+
+      final token = await getToken();
+
+      if (kDebugMode) {
+        print('🚀 Initializing token on app startup...');
+        print('🔑 Token exists: ${token != null && token.isNotEmpty}');
+      }
+
+      if (token != null && token.isNotEmpty) {
+        // Проверяем валидность токена
+        final isValid = await validateToken();
+
+        if (isValid) {
+          // Загружаем информацию о пользователе
+          await getMe();
+
+          if (kDebugMode) {
+            print('✅ Token initialized and validated');
+          }
+        } else {
+          // Токен невалиден, очищаем
+          await logout();
+
+          if (kDebugMode) {
+            print('⚠️ Token invalid, cleared from storage');
+          }
+        }
+      } else {
+        if (kDebugMode) {
+          print('ℹ️ No token found on startup');
+        }
+      }
+    } catch (e) {
+      print('❌ Error initializing token on startup: $e');
+    }
+  }
+
+  // 🎯 Проверка здоровья API
   static Future<bool> checkApiHealth() async {
     try {
-      print('🏥 Checking API health...');
-      final response = await http
-          .get(Uri.parse('$baseUrl/health'))
-          .timeout(const Duration(seconds: 5));
+      final instance = AuthService();
+      await instance._ensureInitialized();
+
+      if (kDebugMode) {
+        print('🌐 Checking API health...');
+      }
+
+      final response = await _dio.get('/');
 
       final isHealthy = response.statusCode == 200;
-      if (isHealthy) {
-        final data = json.decode(response.body);
-        print('✅ API health: ${data['data']?['status'] ?? 'OK'}');
-      } else {
-        print('❌ API health check failed: ${response.statusCode}');
+
+      if (kDebugMode) {
+        print('🌐 API health: $isHealthy (${response.statusCode})');
       }
 
       return isHealthy;
     } catch (e) {
-      print('❌ API health check error: $e');
+      if (kDebugMode) {
+        print('❌ API health check failed: $e');
+      }
       return false;
     }
   }
 
-  // 🎯 Создание заголовков с авторизацией
-  static Future<Map<String, String>> getAuthHeaders() async {
-    final token = await getToken();
-    final headers = {
-      'Content-Type': 'application/json',
-      'Accept': 'application/json',
-    };
+  // 🎯 Обновить данные пользователя
+  static Future<AuthResponse> updateProfile({
+    String? username,
+    String? firstName,
+    String? lastName,
+    String? phone,
+    String? avatarUrl,
+  }) async {
+    try {
+      final instance = AuthService();
+      await instance._ensureInitialized();
 
-    if (token != null && token.isNotEmpty) {
-      headers['Authorization'] = 'Bearer $token';
-      print('🔑 Auth headers set with token');
-    } else {
-      print('⚠️ No token for auth headers');
+      final token = await getToken();
+
+      if (token == null || token.isEmpty) {
+        return AuthResponse(
+          success: false,
+          message: 'No authentication token',
+        );
+      }
+
+      if (kDebugMode) {
+        print('👤 Updating user profile...');
+      }
+
+      final response = await _dio.put('/auth/me', data: {
+        if (username != null) 'username': username,
+        if (firstName != null) 'first_name': firstName,
+        if (lastName != null) 'last_name': lastName,
+        if (phone != null) 'phone': phone,
+        if (avatarUrl != null) 'avatar_url': avatarUrl,
+      }, options: Options(
+          headers: {'Authorization': 'Bearer $token'}
+      ));
+
+      final authResponse = AuthResponse.fromJson(response.data);
+
+      if (authResponse.success && authResponse.user != null) {
+        // Обновляем пользователя в хранилище
+        await instance._storageManager.saveUser(authResponse.user!.toJson());
+        instance._currentUser = authResponse.user;
+
+        if (kDebugMode) {
+          print('✅ Profile updated successfully');
+        }
+      }
+
+      return authResponse;
+    } on DioException catch (e) {
+      print('❌ Update profile error: ${e.message}');
+
+      String errorMessage = 'Network error';
+      if (e.response != null && e.response!.data != null) {
+        final errorData = e.response!.data as Map<String, dynamic>;
+        errorMessage =
+            errorData['message'] ?? errorData['error'] ?? e.message ??
+                'Unknown error';
+      }
+
+      return AuthResponse(
+        success: false,
+        message: errorMessage,
+      );
+    } catch (e) {
+      print('❌ Unexpected update profile error: $e');
+      return AuthResponse(
+        success: false,
+        message: 'Unexpected error: $e',
+      );
     }
-
-    return headers;
   }
 
-  // 🎯 Проверка валидности email
+  // 🎯 Сброс пароля
+  static Future<AuthResponse> resetPassword({
+    required String email,
+  }) async {
+    try {
+      final instance = AuthService();
+      await instance._ensureInitialized();
+
+      if (kDebugMode) {
+        print('🔐 Requesting password reset for: $email');
+      }
+
+      final response = await _dio.post('/auth/reset-password', data: {
+        'email': email,
+      });
+
+      return AuthResponse.fromJson(response.data);
+    } on DioException catch (e) {
+      print('❌ Reset password error: ${e.message}');
+
+      String errorMessage = 'Network error';
+      if (e.response != null && e.response!.data != null) {
+        final errorData = e.response!.data as Map<String, dynamic>;
+        errorMessage =
+            errorData['message'] ?? errorData['error'] ?? e.message ??
+                'Unknown error';
+      }
+
+      return AuthResponse(
+        success: false,
+        message: errorMessage,
+      );
+    } catch (e) {
+      print('❌ Unexpected reset password error: $e');
+      return AuthResponse(
+        success: false,
+        message: 'Unexpected error: $e',
+      );
+    }
+  }
+
+  // ========== ВСПОМОГАТЕЛЬНЫЕ МЕТОДЫ ==========
+
+  Future<void> _ensureInitialized() async {
+    if (!_isInitialized) {
+      await _init();
+    }
+  }
+
+  // Очистка всех данных
+  static Future<void> clearAll() async {
+    try {
+      final instance = AuthService();
+      await instance._ensureInitialized();
+
+      await instance._storageManager.clearAll();
+      instance._currentUser = null;
+
+      if (kDebugMode) {
+        print('🧹 All auth data cleared');
+      }
+    } catch (e) {
+      print('❌ Error clearing auth data: $e');
+    }
+  }
+
+  // Получить ID текущего пользователя как String
+  static Future<String?> getUserId() async {
+    try {
+      final user = await getUser();
+      return user?.id;
+    } catch (e) {
+      print('❌ Error getting user ID: $e');
+      return null;
+    }
+  }
+
+  // Проверка email
   static bool isValidEmail(String email) {
     final emailRegex = RegExp(
-        r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
-    );
+        r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$');
     return emailRegex.hasMatch(email);
   }
 
-  // 🎯 Проверка валидности пароля
+  // Проверка пароля
   static bool isValidPassword(String password) {
     return password.length >= 6;
   }
 
-  // 🎯 Проверка и обновление токена
-  static Future<bool> checkAndRefreshToken() async {
+  // Получить отладочную информацию
+  static Future<Map<String, dynamic>> getDebugInfo() async {
     try {
       final token = await getToken();
-      if (token == null) {
-        print('⚠️ No token found for refresh');
-        return false;
-      }
+      final user = await getUser();
+      final isValid = await validateToken();
+      final apiHealth = await checkApiHealth();
 
-      // Простая проверка - если токен существует и не пустой, считаем его валидным
-      // В реальном приложении здесь должна быть проверка срока действия токена
-      print('✅ Token exists and is valid');
-      return true;
+      return {
+        'token_exists': token != null && token.isNotEmpty,
+        'token_length': token?.length ?? 0,
+        'user_exists': user != null,
+        'user_id': user?.id,
+        'user_email': user?.email,
+        'token_valid': isValid,
+        'api_healthy': apiHealth,
+        'timestamp': DateTime.now().toIso8601String(),
+      };
     } catch (e) {
-      print('❌ Token check error: $e');
-      return false;
-    }
-  }
-
-  // 🎯 Инициализация токена при запуске приложения
-  static Future<void> initializeTokenOnStartup() async {
-    try {
-      final token = await getToken();
-      if (token != null && token.isNotEmpty) {
-        print('🚀 Token initialized on app startup');
-        // Здесь можно вызвать уведомление других сервисов
-        _notifyTokenUpdate(token);
-      } else {
-        print('⚠️ No token found on app startup');
-      }
-    } catch (e) {
-      print('❌ Error initializing token on startup: $e');
+      return {
+        'error': e.toString(),
+        'timestamp': DateTime.now().toIso8601String(),
+      };
     }
   }
 }

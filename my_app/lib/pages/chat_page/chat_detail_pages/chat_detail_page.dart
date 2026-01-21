@@ -1,30 +1,11 @@
 import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:flutter/services.dart';
 import '../../../core/models/chat.dart';
 import '../../../core/models/message.dart';
 import '../../../core/models/user_model.dart';
 import '../../../services/chat_service.dart';
-
-// =================================================================
-// 🍎 ЦВЕТА И КОНСТАНТЫ APPLE DESIGN
-// =================================================================
-
-final Color _appleSystemBackground = Color(0xFFF2F2F7);
-final Color _appleSecondaryBackground = Colors.white;
-final Color _appleLabelPrimary = Color(0xFF000000);
-final Color _appleLabelSecondary = Color(0xFF3C3C43).withOpacity(0.6);
-final Color _appleBlue = Color(0xFF007AFF);
-final Color _appleRed = Color(0xFFFF3B30);
-final Color _appleSeparator = Color(0xFFC6C6C8);
-final Color _appleBubbleOutgoing = Color(0xFF007AFF);
-final Color _appleBubbleIncoming = Color(0xFFE5E5EA);
-final double _appleCornerRadius = 14.0;
-
-// =================================================================
-// 💬 ЭКРАН ДЕТАЛЕЙ ЧАТА - APPLE STYLE (АДАПТИРОВАН ДЛЯ НАШЕГО API)
-// =================================================================
 
 class ChatDetailPage extends StatefulWidget {
   final Chat chat;
@@ -40,13 +21,13 @@ class ChatDetailPage extends StatefulWidget {
   State<ChatDetailPage> createState() => _ChatDetailPageState();
 }
 
-class _ChatDetailPageState extends State<ChatDetailPage> {
+class _ChatDetailPageState extends State<ChatDetailPage>
+    with SingleTickerProviderStateMixin {
   final TextEditingController _messageController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   final FocusNode _focusNode = FocusNode();
   late ChatService _chatService;
 
-  // Состояние
   bool _isSending = false;
   Message? _replyingToMessage;
   bool _showEmojiPicker = false;
@@ -59,35 +40,98 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
   bool _isTyping = false;
   StreamSubscription<List<Message>>? _messagesSubscription;
   StreamSubscription<Message>? _newMessagesSubscription;
+  String? _errorMessage;
+  bool _chatIdValid = true;
+  late AnimationController _animationController;
+  late Animation<double> _animation;
+  bool _isScrolling = false;
+  double _lastScrollOffset = 0;
+  bool _scrollControllerInitialized = false;
 
   @override
   void initState() {
     super.initState();
+    _validateChatId();
+
+    _animationController = AnimationController(
+      duration: const Duration(milliseconds: 300),
+      vsync: this,
+    );
+
+    _animation = CurvedAnimation(
+      parent: _animationController,
+      curve: Curves.easeOutCubic,
+    );
+
+    if (_chatIdValid) {
+      print('🎯 ChatDetailPage init with chat: ${widget.chat.id}');
+      _initializeChat();
+    }
+
+    // Инициализируем ScrollController через пост-фрейм
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _scrollController.addListener(_onScroll);
+        _scrollControllerInitialized = true;
+      }
+    });
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients || !_scrollControllerInitialized) return;
+
+    final currentOffset = _scrollController.offset;
+    final isScrollingDown = currentOffset > _lastScrollOffset;
+
+    if (isScrollingDown && currentOffset > 100 && !_isScrolling) {
+      setState(() => _isScrolling = true);
+    } else if (!isScrollingDown || currentOffset < 50) {
+      setState(() => _isScrolling = false);
+    }
+
+    _lastScrollOffset = currentOffset;
+  }
+
+  void _validateChatId() {
+    final chatId = widget.chat.id;
+
+    if (chatId == null ||
+        chatId.isEmpty ||
+        chatId == 'null' ||
+        chatId == '0' ||
+        chatId.startsWith('temp_')) {
+      print('🔴 CRITICAL: ChatDetailPage received invalid chat ID: "$chatId"');
+
+      setState(() {
+        _chatIdValid = false;
+        _errorMessage =
+        'Неверный ID чата. Пожалуйста, вернитесь и попробуйте снова.';
+      });
+    } else {
+      print('✅ ChatDetailPage initialized with valid chat ID: $chatId');
+    }
+  }
+
+  void _initializeChat() {
     _chatService = ChatService();
     _setupChat();
   }
 
   void _setupChat() async {
-    // Ждем инициализации сервиса
     await Future.delayed(const Duration(milliseconds: 100));
-
-    // Загружаем сообщения
+    print('🎯 Setting up chat page for chat ID: ${widget.chat.id}');
     _loadMessages();
 
-    // Подписываемся на обновления сообщений
     _messagesSubscription = _chatService.watchMessages(widget.chat.id).listen((messages) {
       if (mounted) {
+        // Сортируем сообщения по дате (старые сверху, новые снизу)
+        final sortedMessages = List<Message>.from(messages)
+          ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+
         setState(() {
-          _messages = messages;
+          _messages = sortedMessages;
         });
         _scrollToBottom();
-      }
-    });
-
-    // Подписываемся на новые сообщения
-    _newMessagesSubscription = _chatService.newMessagesStream.listen((message) {
-      if (message.chatId == widget.chat.id && mounted) {
-        // Уже обрабатывается через watchMessages
       }
     });
   }
@@ -100,32 +144,41 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
     _typingTimer?.cancel();
     _messagesSubscription?.cancel();
     _newMessagesSubscription?.cancel();
+    _animationController.dispose();
     super.dispose();
   }
 
   Future<void> _loadMessages() async {
-    if (_isLoading) return;
+    if (_isLoading || !_chatIdValid) return;
 
     setState(() => _isLoading = true);
 
     try {
+      print('📋 Loading messages for chat: ${widget.chat.id}');
+
       final messages = await _chatService.getMessages(
         chatId: widget.chat.id,
         limit: _limit,
         offset: _offset,
       );
 
+      // СОРТИРОВКА: старые сообщения сверху, новые снизу
+      final sortedMessages = List<Message>.from(messages)
+        ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+
       if (mounted) {
         setState(() {
-          _messages = messages;
+          _messages = sortedMessages;
           _hasMore = messages.length >= _limit;
         });
       }
 
-      _scrollToBottom();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _scrollToBottom();
+      });
     } catch (e) {
       print('❌ Error loading messages: $e');
-      _showErrorSnackbar('Ошибка загрузки сообщений');
+      _showError('Ошибка загрузки сообщений');
     } finally {
       if (mounted) {
         setState(() => _isLoading = false);
@@ -135,11 +188,16 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
 
   Future<void> _sendMessage() async {
     final text = _messageController.text.trim();
-    if (text.isEmpty || _isSending) return;
+    if (text.isEmpty || _isSending || !_chatIdValid) return;
+
+    print('🚀 Starting to send message: "$text"');
 
     setState(() => _isSending = true);
 
     try {
+      // Воспроизводим анимацию отправки
+      _animationController.forward(from: 0);
+
       final message = await _chatService.sendMessage(
         chatId: widget.chat.id,
         content: text,
@@ -150,15 +208,30 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
       if (message != null) {
         _messageController.clear();
         _replyingToMessage = null;
-        _scrollToBottom();
 
-        // Отмечаем сообщение как прочитанное
+        // Обновляем список сообщений с сохранением сортировки
+        if (mounted) {
+          setState(() {
+            _messages = List<Message>.from(_messages)
+              ..add(message)
+              ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+          });
+        }
+
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _scrollToBottom();
+        });
+
         _markMessageAsRead(message);
+
+        // Вибрация для подтверждения отправки
+        HapticFeedback.lightImpact();
       } else {
-        _showErrorSnackbar('Ошибка отправки сообщения');
+        _showError('Ошибка отправки сообщения');
       }
     } catch (e) {
-      _showErrorSnackbar('Ошибка отправки: ${e.toString()}');
+      print('❌ Exception in _sendMessage: $e');
+      _showError('Ошибка отправки: ${e.toString()}');
     } finally {
       if (mounted) {
         setState(() => _isSending = false);
@@ -167,6 +240,8 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
   }
 
   Future<void> _markMessageAsRead(Message message) async {
+    if (!_chatIdValid) return;
+
     try {
       await _chatService.markAsRead(
         chatId: widget.chat.id,
@@ -178,18 +253,1221 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
   }
 
   void _scrollToBottom() {
+    if (_scrollController.hasClients &&
+        _scrollController.position.maxScrollExtent > 0) {
+      _scrollController.animateTo(
+        _scrollController.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  void _scrollToTop() {
+    if (_scrollController.hasClients) {
+      _scrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_chatIdValid) {
+      return _buildErrorScreen();
+    }
+
+    final isDarkMode = CupertinoTheme.brightnessOf(context) == Brightness.dark;
+    final isDesktop = MediaQuery
+        .of(context)
+        .size
+        .width > 768;
+
+    return CupertinoPageScaffold(
+      backgroundColor: CupertinoTheme
+          .of(context)
+          .scaffoldBackgroundColor,
+      navigationBar: CupertinoNavigationBar(
+        backgroundColor: isDarkMode
+            ? CupertinoColors.darkBackgroundGray
+            : CupertinoColors.secondarySystemGroupedBackground,
+        border: null,
+        middle: _buildNavigationTitle(),
+        leading: CupertinoButton(
+          padding: EdgeInsets.zero,
+          onPressed: () => Navigator.pop(context),
+          child: Icon(
+            CupertinoIcons.chevron_left,
+            color: CupertinoTheme
+                .of(context)
+                .primaryColor,
+            size: 22,
+          ),
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_isScrolling)
+              GestureDetector(
+                onTap: _scrollToBottom,
+                child: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: CupertinoTheme
+                        .of(context)
+                        .primaryColor
+                        .withOpacity(0.1),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    CupertinoIcons.chevron_down,
+                    size: 16,
+                    color: CupertinoTheme
+                        .of(context)
+                        .primaryColor,
+                  ),
+                ),
+              ),
+            const SizedBox(width: 8),
+            CupertinoButton(
+              padding: EdgeInsets.zero,
+              onPressed: _showChatInfo,
+              child: Icon(
+                CupertinoIcons.ellipsis_circle,
+                color: CupertinoTheme
+                    .of(context)
+                    .primaryColor,
+                size: 22,
+              ),
+            ),
+          ],
+        ),
+      ),
+      child: SafeArea(
+        child: GestureDetector(
+          onTap: () => _focusNode.unfocus(),
+          child: Container(
+            constraints: BoxConstraints(
+                maxWidth: isDesktop ? 800 : double.infinity),
+            child: Column(
+              children: [
+                if (_replyingToMessage != null) _buildReplyPreview(),
+                Expanded(
+                  child: _buildMessagesList(),
+                ),
+                _buildMessageInput(),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNavigationTitle() {
+    return GestureDetector(
+      onTap: _showChatInfo,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: _getChatGradient(),
+            ),
+            child: Center(
+              child: Text(
+                widget.chat.name.isNotEmpty
+                    ? widget.chat.name[0].toUpperCase()
+                    : 'C',
+                style: const TextStyle(
+                  color: CupertinoColors.white,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.5,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                widget.chat.name.isNotEmpty ? widget.chat.name : 'Без названия',
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.4,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                widget.chat.isPrivate ? 'Приватный чат' : 'Групповой чат',
+                style: TextStyle(
+                  color: CupertinoColors.secondaryLabel.resolveFrom(context),
+                  fontSize: 12,
+                  letterSpacing: -0.2,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  LinearGradient _getChatGradient() {
+    final colors = [
+      [const Color(0xFF007AFF), const Color(0xFF5856D6)], // Blue to Purple
+      [const Color(0xFF34C759), const Color(0xFF32D74B)], // Green
+      [const Color(0xFFFF9500), const Color(0xFFFF2D55)], // Orange to Pink
+      [const Color(0xFFAF52DE), const Color(0xFFBF5AF2)], // Purple
+      [const Color(0xFFFF3B30), const Color(0xFFFF375F)], // Red to Pink
+    ];
+
+    final hash = widget.chat.id.hashCode.abs();
+    return LinearGradient(
+      colors: colors[hash % colors.length],
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+    );
+  }
+
+  Widget _buildReplyPreview() {
+    final message = _replyingToMessage!;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: CupertinoTheme
+            .of(context)
+            .barBackgroundColor,
+        border: Border(
+          bottom: BorderSide(
+            color: CupertinoColors.separator.resolveFrom(context),
+            width: 0.5,
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 4,
+            height: 40,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  CupertinoTheme
+                      .of(context)
+                      .primaryColor,
+                  CupertinoColors.systemPurple,
+                ],
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+              ),
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Ответ ${message.sender.displayName}',
+                  style: TextStyle(
+                    color: CupertinoColors.secondaryLabel.resolveFrom(context),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  message.content,
+                  style: TextStyle(
+                    color: CupertinoColors.label.resolveFrom(context),
+                    fontSize: 15,
+                    fontWeight: FontWeight.w400,
+                    letterSpacing: -0.3,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          CupertinoButton(
+            padding: EdgeInsets.zero,
+            minSize: 0,
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              setState(() => _replyingToMessage = null);
+            },
+            child: Icon(
+              CupertinoIcons.xmark_circle_fill,
+              size: 20,
+              color: CupertinoColors.secondaryLabel.resolveFrom(context),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMessagesList() {
+    // FIX: Добавлена проверка на пустые сообщения при загрузке
+    if (_messages.isEmpty && !_isLoading) {
+      return _buildEmptyChatState();
+    }
+
+    // FIX: Добавлен индикатор загрузки
+    if (_messages.isEmpty && _isLoading) {
+      return const Center(
+        child: CupertinoActivityIndicator(radius: 16),
+      );
+    }
+
+    // FIX: Используем LayoutBuilder для гарантированной инициализации
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Даем время на инициализацию ScrollController
+        return FutureBuilder<bool>(
+          future: Future.delayed(Duration.zero, () => true),
+          builder: (context, snapshot) {
+            if (!snapshot.hasData) {
+              return const Center(
+                  child: CupertinoActivityIndicator(radius: 12));
+            }
+
+            return NotificationListener<ScrollNotification>(
+              onNotification: (notification) {
+                if (notification is ScrollStartNotification) {
+                  _focusNode.unfocus();
+                }
+                return false;
+              },
+              child: CupertinoScrollbar(
+                controller: _scrollController,
+                thumbVisibility: true,
+                thickness: 3,
+                thicknessWhileDragging: 6,
+                radius: const Radius.circular(3),
+                child: CustomScrollView(
+                  controller: _scrollController,
+                  physics: const BouncingScrollPhysics(),
+                  reverse: false,
+                  slivers: [
+                    CupertinoSliverRefreshControl(
+                      onRefresh: _loadMessages,
+                      builder: (context, refreshState, pulledExtent,
+                          refreshTriggerPullDistance, refreshIndicatorExtent) {
+                        return Container(
+                          height: refreshIndicatorExtent,
+                          alignment: Alignment.bottomCenter,
+                          child: CupertinoActivityIndicator(
+                            radius: 12,
+                            animating: refreshState ==
+                                RefreshIndicatorMode.refresh ||
+                                refreshState == RefreshIndicatorMode.drag,
+                          ),
+                        );
+                      },
+                    ),
+                    SliverPadding(
+                      padding: const EdgeInsets.only(top: 16, bottom: 8),
+                      sliver: SliverList(
+                        delegate: SliverChildBuilderDelegate(
+                              (context, index) {
+                            // FIX: Добавлена проверка на границы списка
+                            if (index >= _messages.length)
+                              return const SizedBox.shrink();
+
+                            final message = _messages[index];
+                            final isOwn = message.isMine;
+
+                            // Проверяем, нужно ли показывать аватар
+                            bool showAvatar = !isOwn;
+                            if (index > 0) {
+                              final prevMessage = _messages[index - 1];
+                              showAvatar = showAvatar &&
+                                  prevMessage.sender.id != message.sender.id;
+                            }
+
+                            return Padding(
+                              padding: EdgeInsets.only(
+                                bottom: 8,
+                                left: isOwn ? 60 : 16,
+                                right: isOwn ? 16 : 60,
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                mainAxisAlignment: isOwn
+                                    ? MainAxisAlignment.end
+                                    : MainAxisAlignment.start,
+                                children: [
+                                  if (!isOwn && showAvatar)
+                                    Container(
+                                      width: 32,
+                                      height: 32,
+                                      margin: const EdgeInsets.only(right: 8),
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        gradient: LinearGradient(
+                                          colors: [
+                                            CupertinoColors.systemBlue,
+                                            CupertinoColors.systemPurple,
+                                          ],
+                                          begin: Alignment.topLeft,
+                                          end: Alignment.bottomRight,
+                                        ),
+                                      ),
+                                      child: Center(
+                                        child: Text(
+                                          message.sender.displayName.isNotEmpty
+                                              ? message.sender.displayName[0]
+                                              .toUpperCase()
+                                              : '?',
+                                          style: const TextStyle(
+                                            color: CupertinoColors.white,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    )
+                                  else
+                                    if (!isOwn)
+                                      const SizedBox(width: 40),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: isOwn
+                                          ? CrossAxisAlignment.end
+                                          : CrossAxisAlignment.start,
+                                      children: [
+                                        if (!isOwn && showAvatar)
+                                          Padding(
+                                            padding: const EdgeInsets.only(
+                                                left: 8, bottom: 4),
+                                            child: Text(
+                                              message.sender.displayName,
+                                              style: TextStyle(
+                                                color: CupertinoColors
+                                                    .secondaryLabel.resolveFrom(
+                                                    context),
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w500,
+                                                letterSpacing: -0.2,
+                                              ),
+                                            ),
+                                          ),
+                                        GestureDetector(
+                                          onLongPress: () =>
+                                              _onMessageLongPress(message),
+                                          onTap: () {
+                                            HapticFeedback.selectionClick();
+                                          },
+                                          child: Container(
+                                            constraints: BoxConstraints(
+                                              maxWidth: MediaQuery
+                                                  .of(context)
+                                                  .size
+                                                  .width * 0.7,
+                                            ),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 16,
+                                              vertical: 12,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: isOwn
+                                                  ? CupertinoTheme
+                                                  .of(context)
+                                                  .primaryColor
+                                                  : CupertinoColors
+                                                  .secondarySystemFill
+                                                  .resolveFrom(context),
+                                              borderRadius: BorderRadius.only(
+                                                topLeft: const Radius.circular(
+                                                    20),
+                                                topRight: const Radius.circular(
+                                                    20),
+                                                bottomLeft: Radius.circular(
+                                                    isOwn ? 20 : 4),
+                                                bottomRight: Radius.circular(
+                                                    isOwn ? 4 : 20),
+                                              ),
+                                            ),
+                                            child: Text(
+                                              message.content,
+                                              style: TextStyle(
+                                                color: isOwn
+                                                    ? CupertinoColors.white
+                                                    : CupertinoColors.label
+                                                    .resolveFrom(context),
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.w400,
+                                                height: 1.4,
+                                                letterSpacing: -0.3,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                              top: 4, left: 12, right: 12),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                _formatMessageTime(
+                                                    message.createdAt),
+                                                style: TextStyle(
+                                                  color: CupertinoColors
+                                                      .secondaryLabel
+                                                      .resolveFrom(context),
+                                                  fontSize: 11,
+                                                  letterSpacing: -0.2,
+                                                ),
+                                              ),
+                                              if (isOwn) ...[
+                                                const SizedBox(width: 4),
+                                                _buildMessageStatusIcon(
+                                                    message),
+                                              ],
+                                              if (message.edited) ...[
+                                                const SizedBox(width: 4),
+                                                Text(
+                                                  'ред.',
+                                                  style: TextStyle(
+                                                    color: CupertinoColors
+                                                        .secondaryLabel
+                                                        .resolveFrom(context),
+                                                    fontSize: 11,
+                                                    fontStyle: FontStyle.italic,
+                                                    letterSpacing: -0.2,
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  if (isOwn)
+                                    const SizedBox(width: 40),
+                                ],
+                              ),
+                            );
+                          },
+                          childCount: _messages.length,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildMessageStatusIcon(Message message) {
+    if (!message.isMine) return const SizedBox.shrink();
+
+    Color iconColor;
+    IconData icon;
+
+    switch (message.status) {
+      case 'read':
+        iconColor = CupertinoColors.systemGreen;
+        icon = CupertinoIcons.checkmark_alt_circle_fill;
+        break;
+      case 'delivered':
+        iconColor = CupertinoColors.systemBlue;
+        icon = CupertinoIcons.checkmark_alt_circle;
+        break;
+      case 'sending':
+        iconColor = CupertinoColors.secondaryLabel.resolveFrom(context);
+        icon = CupertinoIcons.clock_fill;
+        break;
+      case 'error':
+        iconColor = CupertinoColors.systemRed;
+        icon = CupertinoIcons.exclamationmark_circle_fill;
+        break;
+      default: // 'sent'
+        iconColor = CupertinoColors.secondaryLabel.resolveFrom(context);
+        icon = CupertinoIcons.checkmark_alt;
+    }
+
+    return Icon(
+      icon,
+      size: 12,
+      color: iconColor,
+    );
+  }
+
+  Widget _buildMessageInput() {
+    final isDarkMode = CupertinoTheme.brightnessOf(context) == Brightness.dark;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: CupertinoTheme
+            .of(context)
+            .barBackgroundColor,
+        border: Border(
+          top: BorderSide(
+            color: CupertinoColors.separator.resolveFrom(context),
+            width: 0.5,
+          ),
+        ),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            AnimatedBuilder(
+              animation: _animation,
+              builder: (context, child) {
+                return Transform.scale(
+                  scale: 1 + _animation.value * 0.1,
+                  child: child,
+                );
+              },
+              child: CupertinoButton(
+                padding: const EdgeInsets.all(8),
+                minSize: 0,
+                onPressed: _showAttachmentMenu,
+                child: Icon(
+                  CupertinoIcons.plus_circle_fill,
+                  size: 26,
+                  color: CupertinoTheme
+                      .of(context)
+                      .primaryColor,
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: isDarkMode
+                      ? CupertinoColors.tertiarySystemFill
+                      : CupertinoColors.secondarySystemFill,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: CupertinoTextField(
+                  controller: _messageController,
+                  focusNode: _focusNode,
+                  placeholder: 'Сообщение...',
+                  placeholderStyle: TextStyle(
+                    color: CupertinoColors.tertiaryLabel.resolveFrom(context),
+                    fontSize: 16,
+                    fontWeight: FontWeight.w400,
+                    letterSpacing: -0.3,
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 16, vertical: 10),
+                  decoration: null,
+                  style: TextStyle(
+                    color: CupertinoColors.label.resolveFrom(context),
+                    fontSize: 16,
+                    fontWeight: FontWeight.w400,
+                    letterSpacing: -0.3,
+                  ),
+                  maxLines: 5,
+                  minLines: 1,
+                  onChanged: (_) => _startTyping(),
+                  onSubmitted: (_) => _sendMessage(),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            AnimatedBuilder(
+              animation: _animation,
+              builder: (context, child) {
+                return Transform.scale(
+                  scale: 1 + _animation.value * 0.1,
+                  child: child,
+                );
+              },
+              child: CupertinoButton(
+                padding: const EdgeInsets.all(8),
+                minSize: 0,
+                onPressed: _isSending ? null : _sendMessage,
+                child: _isSending
+                    ? const CupertinoActivityIndicator(radius: 12)
+                    : Icon(
+                  CupertinoIcons.arrow_up_circle_fill,
+                  size: 26,
+                  color: _messageController.text
+                      .trim()
+                      .isEmpty
+                      ? CupertinoColors.tertiaryLabel.resolveFrom(context)
+                      : CupertinoTheme
+                      .of(context)
+                      .primaryColor,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyChatState() {
+    final isDarkMode = CupertinoTheme.brightnessOf(context) == Brightness.dark;
+
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 120,
+              height: 120,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    CupertinoTheme
+                        .of(context)
+                        .primaryColor
+                        .withOpacity(0.1),
+                    CupertinoColors.systemPurple.withOpacity(0.1),
+                  ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                shape: BoxShape.circle,
+              ),
+              child: Center(
+                child: Icon(
+                  CupertinoIcons.chat_bubble_2_fill,
+                  size: 56,
+                  color: CupertinoTheme
+                      .of(context)
+                      .primaryColor,
+                ),
+              ),
+            ),
+            const SizedBox(height: 32),
+            Text(
+              widget.chat.isGroup ? 'Новый групповой чат' : 'Новый чат',
+              style: const TextStyle(
+                color: CupertinoColors.label,
+                fontSize: 28,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.6,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            Text(
+              widget.chat.isGroup
+                  ? 'Начните общение с участниками группы'
+                  : widget.chat.name.isNotEmpty
+                  ? 'Начните диалог с ${widget.chat.name}'
+                  : 'Начните диалог',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: CupertinoColors.secondaryLabel.resolveFrom(context),
+                fontSize: 17,
+                fontWeight: FontWeight.w400,
+                letterSpacing: -0.4,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 32),
+            CupertinoButton.filled(
+              onPressed: () {
+                _focusNode.requestFocus();
+                HapticFeedback.mediumImpact();
+              },
+              borderRadius: BorderRadius.circular(24),
+              padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 14),
+              child: const Text(
+                'Написать сообщение',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.4,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildErrorScreen() {
+    return CupertinoPageScaffold(
+      backgroundColor: CupertinoTheme
+          .of(context)
+          .scaffoldBackgroundColor,
+      navigationBar: const CupertinoNavigationBar(
+        middle: Text('Ошибка'),
+      ),
+      child: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 100,
+                  height: 100,
+                  decoration: BoxDecoration(
+                    color: CupertinoColors.systemRed.withOpacity(0.1),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    CupertinoIcons.exclamationmark_triangle_fill,
+                    size: 48,
+                    color: CupertinoColors.systemRed,
+                  ),
+                ),
+                const SizedBox(height: 32),
+                const Text(
+                  'Не удалось открыть чат',
+                  style: TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.6,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  _errorMessage ?? 'ID чата недействителен',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: CupertinoColors.secondaryLabel.resolveFrom(context),
+                    fontSize: 17,
+                    fontWeight: FontWeight.w400,
+                    letterSpacing: -0.4,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 32),
+                CupertinoButton.filled(
+                  onPressed: () {
+                    HapticFeedback.mediumImpact();
+                    Navigator.pop(context);
+                  },
+                  borderRadius: BorderRadius.circular(24),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 32, vertical: 14),
+                  child: const Text(
+                    'Вернуться назад',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.4,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _onMessageLongPress(Message message) {
+    HapticFeedback.mediumImpact();
+
+    showCupertinoModalPopup(
+      context: context,
+      builder: (context) =>
+          CupertinoActionSheet(
+            actions: [
+              CupertinoActionSheetAction(
+                onPressed: () {
+                  Navigator.pop(context);
+                  setState(() => _replyingToMessage = message);
+                  _focusNode.requestFocus();
+                },
+                child: const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(CupertinoIcons.reply, size: 20),
+                    SizedBox(width: 8),
+                    Text('Ответить'),
+                  ],
+                ),
+              ),
+              CupertinoActionSheetAction(
+                onPressed: () {
+                  Navigator.pop(context);
+                  _copyToClipboard(message.content);
+                },
+                child: const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(CupertinoIcons.doc_on_clipboard, size: 20),
+                    SizedBox(width: 8),
+                    Text('Копировать'),
+                  ],
+                ),
+              ),
+              if (message.isMine)
+                CupertinoActionSheetAction(
+                  onPressed: () {
+                    Navigator.pop(context);
+                    _showDeleteDialog(message);
+                  },
+                  isDestructiveAction: true,
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(CupertinoIcons.trash, size: 20),
+                      SizedBox(width: 8),
+                      Text('Удалить'),
+                ],
+                  ),
+            ),
+            ],
+            cancelButton: CupertinoActionSheetAction(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Отмена'),
+            ),
+      ),
+    );
+  }
+
+  void _showAttachmentMenu() {
+    HapticFeedback.mediumImpact();
+
+    showCupertinoModalPopup(
+      context: context,
+      builder: (context) =>
+          CupertinoActionSheet(
+            title: const Text('Прикрепить'),
+            actions: [
+              CupertinoActionSheetAction(
+                onPressed: () {
+                  Navigator.pop(context);
+                  _showNotImplemented('Отправка фото/видео');
+                },
+                child: const Row(
+                  children: [
+                    Icon(CupertinoIcons.photo_fill, size: 20),
+                    SizedBox(width: 12),
+                    Text('Фото и видео'),
+                  ],
+                ),
+              ),
+              CupertinoActionSheetAction(
+                onPressed: () {
+                  Navigator.pop(context);
+                  _showNotImplemented('Отправка документов');
+                },
+                child: const Row(
+                  children: [
+                    Icon(CupertinoIcons.doc_fill, size: 20),
+                    SizedBox(width: 12),
+                    Text('Документ'),
+                  ],
+                ),
+              ),
+              CupertinoActionSheetAction(
+                onPressed: () {
+                  Navigator.pop(context);
+                  _showNotImplemented('Отправка местоположения');
+                },
+                child: const Row(
+                  children: [
+                    Icon(CupertinoIcons.location_fill, size: 20),
+                    SizedBox(width: 12),
+                    Text('Местоположение'),
+                  ],
+                ),
+              ),
+            ],
+            cancelButton: CupertinoActionSheetAction(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Отмена'),
+        ),
+      ),
+    );
+  }
+
+  void _showChatInfo() {
+    HapticFeedback.mediumImpact();
+
+    showCupertinoModalPopup(
+      context: context,
+      builder: (context) =>
+          CupertinoActionSheet(
+            title: Text(
+              widget.chat.name,
+              style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.4,
+              ),
+            ),
+            message: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+            const SizedBox(height: 8),
+                _buildInfoRow('Тип:',
+                    widget.chat.isGroup ? 'Группа' : widget.chat.isPrivate
+                        ? 'Приватный'
+                        : 'Канал'),
+                if (widget.chat.description != null &&
+                    widget.chat.description!.isNotEmpty)
+                  _buildInfoRow('Описание:', widget.chat.description!),
+                _buildInfoRow(
+                    'Участников:', widget.chat.participantsCount.toString()),
+                _buildInfoRow('Статус:',
+                    widget.chat.isPublic ? 'Публичный' : 'Приватный'),
+                if (widget.chat.category != null)
+                  _buildInfoRow('Категория:', widget.chat.category!),
+                _buildInfoRow('Создан:', _formatDate(widget.chat.createdAt)),
+              ],
+            ),
+            actions: [
+              if (widget.chat.userRole != 'owner' && widget.chat.isMember)
+                CupertinoActionSheetAction(
+                  onPressed: () {
+                    Navigator.pop(context);
+                    _leaveChat();
+                  },
+                  isDestructiveAction: true,
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(CupertinoIcons.person_crop_circle_badge_minus,
+                          size: 20),
+                      SizedBox(width: 8),
+                      Text('Покинуть чат'),
+                    ],
+              ),
+            ),
+            ],
+            cancelButton: CupertinoActionSheetAction(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Закрыть'),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInfoRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              color: CupertinoColors.secondaryLabel.resolveFrom(context),
+              fontSize: 15,
+              fontWeight: FontWeight.w500,
+              letterSpacing: -0.3,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              value,
+              style: TextStyle(
+                color: CupertinoColors.label.resolveFrom(context),
+                fontSize: 15,
+                fontWeight: FontWeight.w400,
+                letterSpacing: -0.3,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showDeleteDialog(Message message) {
+    HapticFeedback.heavyImpact();
+
+    showCupertinoDialog(
+      context: context,
+      builder: (context) =>
+          CupertinoAlertDialog(
+            title: const Text('Удалить сообщение?'),
+            content: const Text('Сообщение будет удалено только для вас.'),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Отмена'),
+          ),
+          CupertinoDialogAction(
+            onPressed: () async {
+              Navigator.pop(context);
+              _showNotImplemented('Удаление сообщений');
+            },
+            isDestructiveAction: true,
+            child: const Text('Удалить'),
+          ),
+        ],
+          ),
+    );
+  }
+
+  Future<void> _leaveChat() async {
+    try {
+      final success = await _chatService.leaveChat(widget.chat.id);
+      if (success) {
+        HapticFeedback.selectionClick();
+        Navigator.pop(context);
+        Navigator.pop(context);
+        _showSuccess('Вы вышли из чата');
+      } else {
+        _showError('Не удалось выйти из чата');
+      }
+    } catch (e) {
+      _showError('Ошибка: ${e.toString()}');
+    }
+  }
+
+  void _showSuccess(String message) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
+      if (mounted && ScaffoldMessenger
+          .of(context)
+          .mounted) {
+        ScaffoldMessenger.of(context).clearSnackBars();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              message,
+              style: const TextStyle(
+                fontWeight: FontWeight.w500,
+                letterSpacing: -0.3,
+              ),
+            ),
+            backgroundColor: CupertinoColors.systemGreen,
+            duration: const Duration(seconds: 2),
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          ),
+        );
+      }
+    });
+  }
+
+  void _showError(String message) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && ScaffoldMessenger
+          .of(context)
+          .mounted) {
+        ScaffoldMessenger.of(context).clearSnackBars();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              message,
+              style: const TextStyle(
+                fontWeight: FontWeight.w500,
+                letterSpacing: -0.3,
+              ),
+            ),
+            backgroundColor: CupertinoColors.systemRed,
+            duration: const Duration(seconds: 2),
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          ),
+        );
+      }
+    });
+  }
+
+  void _showNotImplemented(String feature) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && ScaffoldMessenger
+          .of(context)
+          .mounted) {
+        ScaffoldMessenger.of(context).clearSnackBars();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '$feature временно недоступен',
+              style: const TextStyle(
+                fontWeight: FontWeight.w500,
+                letterSpacing: -0.3,
+              ),
+            ),
+            backgroundColor: CupertinoColors.systemBlue,
+            duration: const Duration(seconds: 2),
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          ),
+        );
+      }
+    });
+  }
+
+  void _copyToClipboard(String text) {
+    HapticFeedback.selectionClick();
+    Clipboard.setData(ClipboardData(text: text));
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && ScaffoldMessenger
+          .of(context)
+          .mounted) {
+        ScaffoldMessenger.of(context).clearSnackBars();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text(
+              'Сообщение скопировано',
+              style: TextStyle(
+                fontWeight: FontWeight.w500,
+                letterSpacing: -0.3,
+              ),
+            ),
+            backgroundColor: CupertinoColors.systemGreen,
+            duration: const Duration(seconds: 2),
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          ),
         );
       }
     });
   }
 
   void _startTyping() {
+    if (!_chatIdValid) return;
+
     _typingTimer?.cancel();
     if (!_isTyping) {
       setState(() => _isTyping = true);
@@ -200,904 +1478,6 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
         setState(() => _isTyping = false);
       }
     });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: _appleSystemBackground,
-      appBar: _buildAppBar(),
-      body: Column(
-        children: [
-          if (_replyingToMessage != null) _buildReplyPreview(),
-          Expanded(
-            child: Stack(
-              children: [
-                _buildMessagesList(),
-                if (_isLoading && _messages.isEmpty)
-                  Center(
-                    child: CircularProgressIndicator(
-                      color: _appleBlue,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          _buildMessageInput(),
-        ],
-      ),
-    );
-  }
-
-  AppBar _buildAppBar() {
-    return AppBar(
-      backgroundColor: Colors.white.withOpacity(0.8),
-      elevation: 0,
-      scrolledUnderElevation: 0.5,
-      surfaceTintColor: Colors.transparent,
-      leading: IconButton(
-        icon: Icon(Icons.arrow_back_ios_new_rounded, color: _appleLabelPrimary),
-        onPressed: () => Navigator.pop(context),
-      ),
-      title: Row(
-        children: [
-          _buildChatAvatar(),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  widget.chat.name,
-                  style: TextStyle(
-                    color: _appleLabelPrimary,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  widget.chat.isPrivate ? 'Приватный чат' : 'Групповой чат',
-                  style: TextStyle(
-                    color: _appleLabelSecondary,
-                    fontSize: 13,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        IconButton(
-          icon: Icon(Icons.info_outline_rounded, color: _appleLabelPrimary),
-          onPressed: _showChatInfo,
-        ),
-      ],
-    );
-  }
-
-  Widget _buildChatAvatar() {
-    return Container(
-      width: 36,
-      height: 36,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: LinearGradient(
-          colors: widget.chat.isGroup
-              ? [Color(0xFF5856D6), Color(0xFFAF52DE)]
-              : [_appleBlue, Color(0xFF5AC8FA)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-      ),
-      child: Center(
-        child: Text(
-          widget.chat.name.isNotEmpty ? widget.chat.name[0].toUpperCase() : '?',
-          style: TextStyle(
-            color: Colors.white,
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildReplyPreview() {
-    final message = _replyingToMessage!;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border(
-          bottom: BorderSide(color: _appleSeparator),
-        ),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 3,
-            height: 36,
-            decoration: BoxDecoration(
-              color: _appleBlue,
-              borderRadius: BorderRadius.circular(1.5),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Ответ ${message.sender.displayName}',
-                  style: TextStyle(
-                    color: _appleLabelSecondary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  message.content,
-                  style: TextStyle(color: _appleLabelPrimary, fontSize: 15),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-          IconButton(
-            icon: Icon(Icons.close_rounded, size: 20, color: _appleLabelSecondary),
-            onPressed: () => setState(() => _replyingToMessage = null),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMessagesList() {
-    if (_messages.isEmpty && !_isLoading) {
-      return _buildEmptyChatState();
-    }
-
-    return RefreshIndicator.adaptive(
-      onRefresh: () async {
-        setState(() {
-          _offset = 0;
-          _hasMore = true;
-        });
-        await _loadMessages();
-      },
-      color: _appleBlue,
-      backgroundColor: Colors.white,
-      child: ListView.builder(
-        controller: _scrollController,
-        padding: const EdgeInsets.all(16),
-        itemCount: _messages.length + 1,
-        itemBuilder: (context, index) {
-          if (index < _messages.length) {
-            final message = _messages[index];
-            return _buildMessageBubble(message);
-          } else {
-            return _buildLoadMoreIndicator();
-          }
-        },
-      ),
-    );
-  }
-
-  Widget _buildEmptyChatState() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 40),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 100,
-              height: 100,
-              decoration: BoxDecoration(
-                color: _appleSystemBackground,
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                Icons.message_outlined,
-                size: 48,
-                color: _appleLabelSecondary,
-              ),
-            ),
-            const SizedBox(height: 24),
-            Text(
-              widget.chat.isGroup ? 'Новый групповой чат' : 'Новый чат',
-              style: TextStyle(
-                color: _appleLabelPrimary,
-                fontSize: 22,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              widget.chat.isGroup
-                  ? 'Начните общение с участниками группы'
-                  : 'Начните диалог с ${widget.chat.name}',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: _appleLabelSecondary,
-                fontSize: 16,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildLoadMoreIndicator() {
-    if (!_hasMore || _messages.isEmpty) return const SizedBox.shrink();
-
-    return Container(
-      padding: const EdgeInsets.all(24),
-      alignment: Alignment.center,
-      child: CupertinoActivityIndicator(
-        color: _appleLabelSecondary,
-        radius: 12,
-      ),
-    );
-  }
-
-  Widget _buildMessageBubble(Message message) {
-    final isOwn = message.isMine;
-
-    return Container(
-      margin: EdgeInsets.only(
-        bottom: 8,
-        left: isOwn ? 60 : 0,
-        right: isOwn ? 0 : 60,
-      ),
-      child: Column(
-        crossAxisAlignment: isOwn ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-        children: [
-          if (!isOwn)
-            Padding(
-              padding: const EdgeInsets.only(left: 12, bottom: 4),
-              child: Text(
-                message.sender.displayName,
-                style: TextStyle(
-                  color: _appleLabelSecondary,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-          GestureDetector(
-            onLongPress: () => _onMessageLongPress(message),
-            child: Container(
-              constraints: BoxConstraints(
-                maxWidth: MediaQuery.of(context).size.width * 0.75,
-              ),
-              decoration: BoxDecoration(
-                color: isOwn ? _appleBubbleOutgoing : _appleBubbleIncoming,
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: _buildMessageContent(message, isOwn),
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(top: 4, left: 12, right: 12),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  _formatMessageTime(message.createdAt),
-                  style: TextStyle(
-                    color: _appleLabelSecondary,
-                    fontSize: 11,
-                  ),
-                ),
-                if (isOwn) ...[
-                  const SizedBox(width: 6),
-                  _buildStatusIcon(message.status),
-                ],
-                if (message.edited) ...[
-                  const SizedBox(width: 4),
-                  Text(
-                    'ред.',
-                    style: TextStyle(
-                      color: _appleLabelSecondary,
-                      fontSize: 11,
-                      fontStyle: FontStyle.italic,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMessageContent(Message message, bool isOwn) {
-    final textColor = isOwn ? Colors.white : _appleLabelPrimary;
-
-    if (message.isImage && message.fileUrl != null) {
-      return _buildImageMessage(message.fileUrl!);
-    } else if (message.isFile && message.fileUrl != null) {
-      return _buildFileMessage(message);
-    } else {
-      return SelectableText(
-        message.content,
-        style: TextStyle(
-          color: textColor,
-          fontSize: 16,
-          height: 1.4,
-        ),
-      );
-    }
-  }
-
-  Widget _buildImageMessage(String imageUrl) {
-    return Container(
-      constraints: const BoxConstraints(
-        maxWidth: 250,
-        maxHeight: 200,
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: Image.network(
-          imageUrl,
-          fit: BoxFit.cover,
-          loadingBuilder: (context, child, loadingProgress) {
-            if (loadingProgress == null) return child;
-            return Container(
-              color: _appleSystemBackground,
-              child: Center(
-                child: CircularProgressIndicator(
-                  color: _appleLabelSecondary,
-                ),
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFileMessage(Message message) {
-    return Container(
-      width: 250,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.9),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: _appleBlue.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Icon(Icons.insert_drive_file_rounded, color: _appleBlue, size: 24),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  message.fileName ?? 'Файл',
-                  style: TextStyle(
-                    color: _appleLabelPrimary,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '${(message.fileSize ?? 0) ~/ 1024} КБ',
-                  style: TextStyle(
-                    color: _appleLabelSecondary,
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildStatusIcon(String status) {
-    final iconSize = 14.0;
-    final color = status == 'read' ? Colors.white : Colors.white.withOpacity(0.7);
-
-    switch (status.toLowerCase()) {
-      case 'sent':
-        return Icon(Icons.done_rounded, size: iconSize, color: color);
-      case 'delivered':
-        return Icon(Icons.done_all_rounded, size: iconSize, color: color);
-      case 'read':
-        return Icon(Icons.done_all_rounded, size: iconSize, color: Colors.blue);
-      default:
-        return Icon(Icons.done_rounded, size: iconSize, color: color);
-    }
-  }
-
-  Widget _buildMessageInput() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border(
-          top: BorderSide(color: _appleSeparator),
-        ),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Row(
-          children: [
-            _buildAttachmentButton(),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Container(
-                decoration: BoxDecoration(
-                  color: _appleSystemBackground,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: Icon(
-                        _showEmojiPicker ? Icons.keyboard_rounded : Icons.emoji_emotions_outlined,
-                        color: _appleLabelSecondary,
-                      ),
-                      onPressed: _toggleEmojiPicker,
-                    ),
-                    Expanded(
-                      child: TextField(
-                        controller: _messageController,
-                        focusNode: _focusNode,
-                        style: TextStyle(color: _appleLabelPrimary, fontSize: 16),
-                        decoration: InputDecoration(
-                          hintText: 'Сообщение...',
-                          hintStyle: TextStyle(color: _appleLabelSecondary),
-                          border: InputBorder.none,
-                          contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                        ),
-                        minLines: 1,
-                        maxLines: 5,
-                        onChanged: (_) => _startTyping(),
-                        onSubmitted: (_) => _sendMessage(),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            _buildSendButton(),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildAttachmentButton() {
-    return Container(
-      width: 36,
-      height: 36,
-      decoration: BoxDecoration(
-        color: _appleSystemBackground,
-        shape: BoxShape.circle,
-      ),
-      child: IconButton(
-        icon: Icon(Icons.add_rounded, color: _appleLabelPrimary, size: 20),
-        onPressed: _showAttachmentMenu,
-        padding: EdgeInsets.zero,
-      ),
-    );
-  }
-
-  Widget _buildSendButton() {
-    if (_isSending) {
-      return Container(
-        width: 36,
-        height: 36,
-        decoration: BoxDecoration(
-          color: _appleBlue,
-          shape: BoxShape.circle,
-        ),
-        child: Center(
-          child: SizedBox(
-            width: 16,
-            height: 16,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              color: Colors.white,
-            ),
-          ),
-        ),
-      );
-    }
-
-    final isEnabled = _messageController.text.trim().isNotEmpty;
-
-    return Container(
-      width: 36,
-      height: 36,
-      decoration: BoxDecoration(
-        color: isEnabled ? _appleBlue : _appleSystemBackground,
-        shape: BoxShape.circle,
-      ),
-      child: IconButton(
-        icon: Icon(
-          Icons.send_rounded,
-          color: isEnabled ? Colors.white : _appleLabelSecondary,
-          size: 18,
-        ),
-        onPressed: isEnabled ? _sendMessage : null,
-        padding: EdgeInsets.zero,
-      ),
-    );
-  }
-
-  // =================================================================
-  // 🛠 ФУНКЦИОНАЛЬНЫЕ МЕТОДЫ
-  // =================================================================
-
-  void _onMessageLongPress(Message message) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (context) => _buildMessageActionSheet(message),
-    );
-  }
-
-  Widget _buildMessageActionSheet(Message message) {
-    final isOwn = message.isMine;
-
-    return Container(
-      margin: const EdgeInsets.all(16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(_appleCornerRadius),
-            ),
-            child: Column(
-              children: [
-                ListTile(
-                  leading: Icon(Icons.reply_rounded, color: _appleLabelPrimary),
-                  title: Text('Ответить', style: TextStyle(color: _appleLabelPrimary)),
-                  onTap: () {
-                    Navigator.pop(context);
-                    setState(() => _replyingToMessage = message);
-                    _focusNode.requestFocus();
-                  },
-                ),
-                Divider(height: 1, color: _appleSeparator),
-                ListTile(
-                  leading: Icon(Icons.copy_rounded, color: _appleLabelPrimary),
-                  title: Text('Копировать', style: TextStyle(color: _appleLabelPrimary)),
-                  onTap: () {
-                    Navigator.pop(context);
-                    _copyToClipboard(message.content);
-                  },
-                ),
-                if (isOwn) ...[
-                  Divider(height: 1, color: _appleSeparator),
-                  ListTile(
-                    leading: Icon(Icons.delete_outline_rounded, color: _appleRed),
-                    title: Text('Удалить', style: TextStyle(color: _appleRed)),
-                    onTap: () {
-                      Navigator.pop(context);
-                      _showDeleteDialog(message);
-                    },
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(_appleCornerRadius),
-            ),
-            child: ListTile(
-              leading: Icon(Icons.cancel_rounded, color: _appleLabelPrimary),
-              title: Text('Отмена', style: TextStyle(color: _appleLabelPrimary)),
-              onTap: () => Navigator.pop(context),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _toggleEmojiPicker() {
-    setState(() {
-      _showEmojiPicker = !_showEmojiPicker;
-      if (_showEmojiPicker) {
-        _focusNode.unfocus();
-      }
-    });
-  }
-
-  void _showAttachmentMenu() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (context) => Container(
-        margin: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(_appleCornerRadius),
-              ),
-              child: Column(
-                children: [
-                  ListTile(
-                    leading: Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: _appleBlue.withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Icon(Icons.photo_rounded, color: _appleBlue, size: 20),
-                    ),
-                    title: Text('Фото и видео', style: TextStyle(color: _appleLabelPrimary)),
-                    onTap: () {
-                      Navigator.pop(context);
-                      _showNotImplemented('Отправка фото/видео');
-                    },
-                  ),
-                  Divider(height: 1, color: _appleSeparator),
-                  ListTile(
-                    leading: Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: _appleBlue.withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Icon(Icons.insert_drive_file_rounded, color: _appleBlue, size: 20),
-                    ),
-                    title: Text('Документ', style: TextStyle(color: _appleLabelPrimary)),
-                    onTap: () {
-                      Navigator.pop(context);
-                      _showNotImplemented('Отправка документов');
-                    },
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 8),
-            Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(_appleCornerRadius),
-              ),
-              child: ListTile(
-                title: Text('Отмена', style: TextStyle(color: _appleLabelPrimary)),
-                onTap: () => Navigator.pop(context),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showChatInfo() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (context) => Container(
-        height: MediaQuery.of(context).size.height * 0.6,
-        margin: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(_appleCornerRadius),
-              ),
-              child: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      children: [
-                        _buildChatAvatar(),
-                        const SizedBox(height: 16),
-                        Text(
-                          widget.chat.name,
-                          style: TextStyle(
-                            color: _appleLabelPrimary,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        if (widget.chat.description != null && widget.chat.description!.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: Text(
-                              widget.chat.description!,
-                              style: TextStyle(
-                                color: _appleLabelSecondary,
-                                fontSize: 16,
-                              ),
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  Divider(height: 1, color: _appleSeparator),
-                  _buildInfoItem('Тип чата', widget.chat.isGroup ? 'Группа' : 'Приватный'),
-                  Divider(height: 1, color: _appleSeparator),
-                  _buildInfoItem('Создан', _formatDate(widget.chat.createdAt)),
-                  Divider(height: 1, color: _appleSeparator),
-                  _buildInfoItem('Участники', '${widget.chat.participantsCount}'),
-                ],
-              ),
-            ),
-            const SizedBox(height: 8),
-            Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(_appleCornerRadius),
-              ),
-              child: ListTile(
-                title: Text('Закрыть', style: TextStyle(color: _appleLabelPrimary)),
-                onTap: () => Navigator.pop(context),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildInfoItem(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Row(
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              color: _appleLabelSecondary,
-              fontSize: 16,
-            ),
-          ),
-          const Spacer(),
-          Text(
-            value,
-            style: TextStyle(
-              color: _appleLabelPrimary,
-              fontSize: 16,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showDeleteDialog(Message message) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: _appleSecondaryBackground,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(_appleCornerRadius),
-        ),
-        title: Text(
-          'Удалить сообщение?',
-          style: TextStyle(
-            color: _appleLabelPrimary,
-            fontSize: 17,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        content: Text(
-          'Сообщение будет удалено только для вас.',
-          style: TextStyle(
-            color: _appleLabelSecondary,
-            fontSize: 13,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(
-              'Отмена',
-              style: TextStyle(
-                color: _appleBlue,
-                fontSize: 17,
-                fontWeight: FontWeight.w400,
-              ),
-            ),
-          ),
-          TextButton(
-            onPressed: () async {
-              Navigator.pop(context);
-              _showNotImplemented('Удаление сообщений');
-            },
-            child: Text(
-              'Удалить',
-              style: TextStyle(
-                color: _appleRed,
-                fontSize: 17,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showNotImplemented(String feature) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('$feature временно недоступен'),
-        backgroundColor: _appleBlue,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(_appleCornerRadius),
-        ),
-      ),
-    );
-  }
-
-  void _copyToClipboard(String text) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text('Сообщение скопировано'),
-        backgroundColor: Colors.green,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(_appleCornerRadius),
-        ),
-      ),
-    );
-  }
-
-  void _showErrorSnackbar(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: _appleRed,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(_appleCornerRadius),
-        ),
-      ),
-    );
   }
 
   String _formatMessageTime(DateTime time) {

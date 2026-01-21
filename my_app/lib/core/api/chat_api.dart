@@ -1,9 +1,9 @@
+// lib/core/api/chat_api.dart
 import 'dart:convert';
-import 'dart:math';
 import 'package:dio/dio.dart';
-import 'package:my_app/core/models/api_response.dart';
-import 'package:my_app/core/models/chat.dart';
-import 'package:my_app/core/models/message.dart';
+import '../models/api_response.dart';
+import '../models/chat.dart';
+import '../models/message.dart';
 
 class ChatApi {
   static const String baseUrl = 'https://d5d8ck5m5sp3s32ve64i.a6hc9vya.apigw.yandexcloud.net';
@@ -26,18 +26,14 @@ class ChatApi {
 
     print('🔧 Initializing ChatApi...');
 
-    // Добавляем интерцептор для обработки ошибок и логирования
     _dio.interceptors.add(InterceptorsWrapper(
       onRequest: (options, handler) async {
-        // Устанавливаем заголовки
         options.headers['Content-Type'] = 'application/json';
         options.headers['Accept'] = 'application/json';
 
         if (_authToken != null && _authToken!.isNotEmpty) {
           options.headers['Authorization'] = 'Bearer $_authToken';
           print('🔑 Adding auth token to request');
-        } else {
-          print('⚠️ No auth token available');
         }
 
         print('📤 ${options.method} ${options.baseUrl}${options.path}');
@@ -48,22 +44,16 @@ class ChatApi {
       },
       onResponse: (response, handler) {
         print('✅ Response ${response.statusCode}: ${response.requestOptions.path}');
+
+        // Обработка больших чисел
+        if (response.data is Map) {
+          response.data = _convertLargeNumbers(response.data);
+        }
+
         handler.next(response);
       },
       onError: (error, handler) {
         print('❌ API Error: ${error.type} - ${error.message}');
-        print('❌ URL: ${error.requestOptions.uri}');
-
-        if (error.response != null) {
-          print('❌ Response Status: ${error.response!.statusCode}');
-          print('❌ Response Data: ${error.response!.data}');
-        }
-
-        // Обработка ошибки 401 - неавторизован
-        if (error.response?.statusCode == 401) {
-          print('🔐 Authentication required - token may be invalid or expired');
-        }
-
         handler.next(error);
       },
     ));
@@ -72,11 +62,55 @@ class ChatApi {
     print('✅ ChatApi initialized successfully');
   }
 
+  // Конвертация больших чисел в строки и преобразование LinkedMap в Map<String, dynamic>
+  static dynamic _convertLargeNumbers(dynamic data) {
+    if (data is Map) {
+      final result = <String, dynamic>{};
+      data.forEach((key, value) {
+        final String keyString = key.toString();
+
+        if (value is num && value > 9007199254740991) {
+          // Число больше MAX_SAFE_INTEGER в JavaScript
+          result[keyString] = value.toString();
+        } else if (value is Map) {
+          result[keyString] = _convertLargeNumbers(value);
+        } else if (value is List) {
+          result[keyString] =
+              value.map((item) => _convertLargeNumbers(item)).toList();
+        } else {
+          result[keyString] = value;
+        }
+      });
+      return result;
+    } else if (data is List) {
+      return data.map((item) => _convertLargeNumbers(item)).toList();
+    }
+    return data;
+  }
+
+  // Безопасное преобразование Map
+  static Map<String, dynamic> _safeConvertMap(dynamic data) {
+    if (data == null) return {};
+
+    if (data is Map<String, dynamic>) {
+      return data;
+    }
+
+    if (data is Map) {
+      final result = <String, dynamic>{};
+      data.forEach((key, value) {
+        result[key.toString()] = value;
+      });
+      return result;
+    }
+
+    return {};
+  }
+
   // Установить токен
   static void setAuthToken(String token) {
     _authToken = token;
 
-    // Гарантируем инициализацию при установке токена
     if (!_isInitialized) {
       _initialize();
     }
@@ -84,241 +118,122 @@ class ChatApi {
     print('🔑 Token set in ChatApi');
   }
 
-  // Вспомогательный метод для безопасного парсинга больших чисел
-  static String _safeParseId(dynamic value) {
-    if (value == null) return '0';
-    if (value is String) return value;
-    if (value is int) return value.toString();
-    if (value is double) return value.toInt().toString();
-    return value.toString();
-  }
+  // ========== API МЕТОДЫ ==========
 
-  // 🎯 Получить список чатов
-  static Future<ApiResponse<List<Chat>>> getChats() async {
+  // 🎯 Получить список чатов пользователя
+  static Future<ApiResponse<List<Chat>>> getChats({
+    String type = 'all',
+    String? category,
+    String? search,
+    int limit = 50,
+    int offset = 0,
+  }) async {
     try {
       _initialize();
 
-      print('📤 GET /chats');
+      final params = {
+        'type': type,
+        if (category != null) 'category': category,
+        if (search != null) 'search': search,
+        'limit': limit,
+        'offset': offset,
+      };
 
-      final response = await _dio.get('/chats');
+      print('📤 GET /chats with params: $params');
 
-      print('📡 Response status: ${response.statusCode}');
-      print('🎯 Response data type: ${response.data.runtimeType}');
+      final response = await _dio.get('/chats', queryParameters: params);
+      final responseData = _safeConvertMap(response.data);
 
-      // КРИТИЧЕСКОЕ: Проверяем сырые данные до парсинга
-      if (response.data is Map) {
-        final data = response.data as Map<String, dynamic>;
-        print('🎯 Full response structure: ${data.keys.toList()}');
+      if (response.statusCode == 200 && responseData['success'] == true) {
+        if (responseData.containsKey('data') &&
+            responseData['data'] is Map &&
+            (responseData['data'] as Map).containsKey('chats')) {
+          final chatsData = (responseData['data'] as Map)['chats'] as List;
+          final chats = chatsData
+              .where((item) => item != null)
+              .map((item) => Chat.fromJson(_safeConvertMap(item)))
+              .toList();
 
-        if (data.containsKey('data')) {
-          final responseData = data['data'] as Map<String, dynamic>;
-          print('🎯 Data structure: ${responseData.keys.toList()}');
-
-          if (responseData.containsKey('chats')) {
-            final chatsList = responseData['chats'] as List;
-            print('🎯 Found ${chatsList.length} chats');
-
-            for (var i = 0; i < chatsList.length; i++) {
-              final chat = chatsList[i] as Map<String, dynamic>;
-              final rawId = chat['id'];
-              print('🎯 Chat $i - RAW ID: $rawId, Type: ${rawId.runtimeType}');
-
-              // Проверяем, нужно ли конвертировать
-              if (rawId is num && rawId > 9007199254740991) {
-                print('⚠️ WARNING: Large number detected! $rawId');
-              }
-            }
-          }
-        }
-      }
-
-      if (response.statusCode == 200) {
-        final responseData = response.data as Map<String, dynamic>;
-
-        if (responseData['success'] == true) {
-          if (responseData.containsKey('data')) {
-            final data = responseData['data'] as Map<String, dynamic>;
-
-            if (data.containsKey('chats') && data['chats'] is List) {
-              final chatsList = data['chats'] as List;
-              print('📊 Processing ${chatsList.length} chats');
-
-              try {
-                final chats = chatsList
-                    .where((item) => item is Map<String, dynamic>)
-                    .map((item) {
-                  // КРИТИЧЕСКИЙ ШАГ: Принудительная конвертация ID
-                  final itemMap = Map<String, dynamic>.from(item as Map<String, dynamic>);
-
-                  // ID чата
-                  if (itemMap.containsKey('id')) {
-                    final originalId = itemMap['id'];
-                    final stringId = _safeParseId(originalId);
-                    itemMap['id'] = stringId;
-                    print('🔄 Chat ID converted: $originalId -> $stringId');
-                  }
-
-                  // created_by
-                  if (itemMap.containsKey('created_by')) {
-                    itemMap['created_by'] = _safeParseId(itemMap['created_by']);
-                  }
-
-                  return Chat.fromJson(itemMap);
-                })
-                    .toList();
-
-                // Дополнительная проверка
-                for (var chat in chats) {
-                  print('✅ Final Chat: ${chat.name}, ID: ${chat.id} (${chat.id.runtimeType})');
-                }
-
-                return ApiResponse<List<Chat>>(
-                  data: chats,
-                  error: null,
-                  statusCode: response.statusCode ?? 200,
-                  success: true,
-                );
-              } catch (e) {
-                print('❌ Error parsing chats: $e');
-                return ApiResponse<List<Chat>>(
-                  data: [],
-                  error: 'Error parsing chat data: $e',
-                  statusCode: response.statusCode ?? 500,
-                  success: false,
-                );
-              }
-            } else {
-              print('⚠️ No chats array found in response data');
-              return ApiResponse<List<Chat>>(
-                data: [],
-                error: 'No chats found in response',
-                statusCode: response.statusCode ?? 404,
-                success: false,
-              );
-            }
-          } else {
-            print('⚠️ No data field in response');
-            return ApiResponse<List<Chat>>(
-              data: [],
-              error: 'Invalid response format',
-              statusCode: response.statusCode ?? 422,
-              success: false,
-            );
-          }
-        } else {
           return ApiResponse<List<Chat>>(
-            data: [],
-            error: responseData['message'] ?? 'Failed to load chats',
-            statusCode: response.statusCode ?? 400,
-            success: false,
+            data: chats,
+            error: null,
+            statusCode: 200,
+            success: true,
           );
         }
-      } else {
-        return ApiResponse<List<Chat>>(
-          data: [],
-          error: 'Server error: ${response.statusCode}',
-          statusCode: response.statusCode ?? 500,
-          success: false,
-        );
-      }
-    } on DioException catch (e) {
-      print('❌ Dio error in getChats: $e');
-      if (e.response != null) {
-        print('❌ Response status: ${e.response!.statusCode}');
-        print('❌ Response data: ${e.response!.data}');
-      }
-
-      String errorMessage = 'Network error: ${e.message}';
-      if (e.response?.statusCode == 401) {
-        errorMessage = 'Authentication required. Please login again.';
       }
 
       return ApiResponse<List<Chat>>(
         data: [],
-        error: errorMessage,
-        statusCode: e.response?.statusCode ?? 0,
+        error: responseData['message']?.toString() ?? 'Failed to load chats',
+        statusCode: response.statusCode ?? 400,
         success: false,
       );
     } catch (e) {
-      print('❌ Unexpected error in getChats: $e');
+      print('❌ Error in getChats: $e');
       return ApiResponse<List<Chat>>(
         data: [],
-        error: 'Unexpected error: $e',
+        error: 'Network error: ${e.toString()}',
         statusCode: 0,
         success: false,
       );
     }
   }
 
-  // 🎯 Создать новый чат
+  // 🎯 Создать чат
   static Future<ApiResponse<Chat>> createChat({
     required String type,
-    required String name,
+    String? name,
     String? description,
     String? otherUserId,
-    String? avatarUrl,
     bool isPublic = false,
     int maxMembers = 100,
+    String? category,
+    List<String>? tags,
+    List<String>? participants,
   }) async {
     try {
       _initialize();
 
-      print('📤 POST /chats');
-
       final body = {
         'type': type,
-        'name': name,
+        if (name != null) 'name': name,
         if (description != null) 'description': description,
         if (otherUserId != null) 'other_user_id': otherUserId,
-        if (avatarUrl != null) 'avatar_url': avatarUrl,
         'is_public': isPublic,
         'max_members': maxMembers,
+        if (category != null) 'category': category,
+        if (tags != null) 'tags': tags,
+        if (participants != null) 'participants': participants,
       };
 
-      print('📦 Body: $body');
+      print('📤 POST /chats with body: $body');
 
       final response = await _dio.post('/chats', data: body);
+      final responseData = _safeConvertMap(response.data);
 
-      print('📡 Response status: ${response.statusCode}');
-      print('📄 Response data: ${response.data}');
+      if ((response.statusCode == 200 || response.statusCode == 201) &&
+          responseData['success'] == true) {
+        if (responseData.containsKey('data')) {
+          final data = _safeConvertMap(responseData['data']);
 
-      final responseData = response.data as Map<String, dynamic>;
+          // Вариант 1: Если есть chat_id
+          if (data.containsKey('chat_id')) {
+            final chatId = data['chat_id'].toString();
 
-      if (response.statusCode == 201 || response.statusCode == 200) {
-        if (responseData['success'] == true) {
-          final data = responseData['data'] as Map<String, dynamic>?;
-
-          if (data != null && data.containsKey('chat_id')) {
-            // КРИТИЧЕСКОЕ: Получаем ID как есть и конвертируем в String
-            final rawChatId = data['chat_id'];
-            final chatId = _safeParseId(rawChatId);
-
-            print('🎯 RAW chat_id from server: $rawChatId (${rawChatId.runtimeType})');
-            print('🎯 Converted to String: $chatId');
-
+            // Создаем временный объект чата
             final chat = Chat(
               id: chatId,
-              name: name,
+              name: name ?? 'Новый чат',
               type: type,
               description: description,
-              createdBy: data.containsKey('created_by')
-                  ? _safeParseId(data['created_by'])
-                  : '0',
-              createdAt: data['created_at'] != null
-                  ? DateTime.parse(data['created_at'] as String)
-                  : DateTime.now(),
+              createdBy: data['created_by']?.toString() ?? '0',
+              createdAt: DateTime.now(),
               userRole: 'owner',
               isPublic: isPublic,
               maxMembers: maxMembers,
-              lastMessageAt: data['created_at'] != null
-                  ? DateTime.parse(data['created_at'] as String)
-                  : DateTime.now(),
-              joinedAt: data['created_at'] != null
-                  ? DateTime.parse(data['created_at'] as String)
-                  : DateTime.now(),
+              participantsCount: 1,
             );
-
-            print('✅ Chat created with ID: $chatId (${chatId.runtimeType})');
 
             return ApiResponse<Chat>(
               data: chat,
@@ -326,77 +241,32 @@ class ChatApi {
               statusCode: response.statusCode ?? 201,
               success: true,
             );
-          } else if (data != null && data.containsKey('id')) {
-            try {
-              final dataWithStringIds = Map<String, dynamic>.from(data);
-              if (dataWithStringIds.containsKey('id')) {
-                final rawId = dataWithStringIds['id'];
-                dataWithStringIds['id'] = _safeParseId(rawId);
-                print('🔄 Full chat object ID converted: $rawId -> ${dataWithStringIds['id']}');
-              }
+          }
 
-              final chat = Chat.fromJson(dataWithStringIds);
-              print('✅ Chat created with ID: ${chat.id} (full object)');
-
-              return ApiResponse<Chat>(
-                data: chat,
-                error: null,
-                statusCode: response.statusCode ?? 201,
-                success: true,
-              );
-            } catch (e) {
-              print('❌ Error parsing full chat object: $e');
-              return ApiResponse<Chat>(
-                data: null,
-                error: 'Error parsing chat response: $e',
-                statusCode: response.statusCode ?? 422,
-                success: false,
-              );
-            }
-          } else {
-            print('⚠️ Created chat data missing chat_id or id');
+          // Вариант 2: Если есть полный объект чата
+          else if (data.containsKey('id')) {
+            final chat = Chat.fromJson(data);
             return ApiResponse<Chat>(
-              data: null,
-              error: 'Invalid response format: no chat ID found',
-              statusCode: response.statusCode ?? 422,
-              success: false,
+              data: chat,
+              error: null,
+              statusCode: response.statusCode ?? 201,
+              success: true,
             );
           }
-        } else {
-          return ApiResponse<Chat>(
-            data: null,
-            error: responseData['message'] ?? 'Failed to create chat',
-            statusCode: response.statusCode ?? 400,
-            success: false,
-          );
         }
-      } else {
-        return ApiResponse<Chat>(
-          data: null,
-          error: responseData['message'] ?? 'Server error: ${response.statusCode}',
-          statusCode: response.statusCode ?? 500,
-          success: false,
-        );
-      }
-    } on DioException catch (e) {
-      print('❌ Dio error in createChat: $e');
-
-      String errorMessage = 'Network error: ${e.message}';
-      if (e.response?.statusCode == 401) {
-        errorMessage = 'Authentication required. Please login again.';
       }
 
       return ApiResponse<Chat>(
         data: null,
-        error: errorMessage,
-        statusCode: e.response?.statusCode ?? 0,
+        error: responseData['message']?.toString() ?? 'Failed to create chat',
+        statusCode: response.statusCode ?? 400,
         success: false,
       );
     } catch (e) {
-      print('❌ Unexpected error in createChat: $e');
+      print('❌ Error in createChat: $e');
       return ApiResponse<Chat>(
         data: null,
-        error: 'Unexpected error: $e',
+        error: 'Network error: ${e.toString()}',
         statusCode: 0,
         success: false,
       );
@@ -411,183 +281,33 @@ class ChatApi {
       print('📤 GET /chats/$chatId');
 
       final response = await _dio.get('/chats/$chatId');
+      final responseData = _safeConvertMap(response.data);
 
-      print('📡 Response status: ${response.statusCode}');
+      if (response.statusCode == 200 && responseData['success'] == true) {
+        if (responseData.containsKey('data')) {
+          final data = _safeConvertMap(responseData['data']);
+          final chat = Chat.fromJson(data);
 
-      final responseData = response.data as Map<String, dynamic>;
-
-      if (response.statusCode == 200) {
-        if (responseData['success'] == true) {
-          final data = responseData['data'] as Map<String, dynamic>?;
-
-          if (data != null) {
-            try {
-              final dataWithStringIds = Map<String, dynamic>.from(data);
-              if (dataWithStringIds.containsKey('id')) {
-                dataWithStringIds['id'] = _safeParseId(dataWithStringIds['id']);
-              }
-              if (dataWithStringIds.containsKey('created_by')) {
-                dataWithStringIds['created_by'] = _safeParseId(dataWithStringIds['created_by']);
-              }
-
-              final chat = Chat.fromJson(dataWithStringIds);
-              return ApiResponse<Chat>(
-                data: chat,
-                error: null,
-                statusCode: response.statusCode ?? 200,
-                success: true,
-              );
-            } catch (e) {
-              print('❌ Error parsing chat info: $e');
-              return ApiResponse<Chat>(
-                data: null,
-                error: 'Error parsing chat info: $e',
-                statusCode: response.statusCode ?? 422,
-                success: false,
-              );
-            }
-          } else {
-            return ApiResponse<Chat>(
-              data: null,
-              error: 'No chat data found',
-              statusCode: response.statusCode ?? 404,
-              success: false,
-            );
-          }
-        } else {
           return ApiResponse<Chat>(
-            data: null,
-            error: responseData['message'] ?? 'Failed to get chat info',
-            statusCode: response.statusCode ?? 400,
-            success: false,
+            data: chat,
+            error: null,
+            statusCode: 200,
+            success: true,
           );
         }
-      } else {
-        return ApiResponse<Chat>(
-          data: null,
-          error: responseData['message'] ?? 'Server error: ${response.statusCode}',
-          statusCode: response.statusCode ?? 500,
-          success: false,
-        );
       }
-    } on DioException catch (e) {
-      print('❌ Dio error in getChatInfo: $e');
+
       return ApiResponse<Chat>(
         data: null,
-        error: 'Network error: ${e.message}',
-        statusCode: e.response?.statusCode ?? 0,
+        error: responseData['message']?.toString() ?? 'Failed to get chat info',
+        statusCode: response.statusCode ?? 400,
         success: false,
       );
     } catch (e) {
-      print('❌ Unexpected error in getChatInfo: $e');
+      print('❌ Error in getChatInfo: $e');
       return ApiResponse<Chat>(
         data: null,
-        error: 'Unexpected error: $e',
-        statusCode: 0,
-        success: false,
-      );
-    }
-  }
-
-  // 🎯 Обновить информацию о чате (ДОБАВЛЕННЫЙ МЕТОД)
-  static Future<ApiResponse<Chat>> updateChat({
-    required String chatId,
-    required String name,
-    String? description,
-    String? avatarUrl,
-    bool? isPublic,
-    int? maxMembers,
-    Map<String, dynamic>? settings,
-  }) async {
-    try {
-      _initialize();
-
-      print('📤 PUT /chats/$chatId');
-
-      final body = {
-        'name': name,
-        if (description != null) 'description': description,
-        if (avatarUrl != null) 'avatar_url': avatarUrl,
-        if (isPublic != null) 'is_public': isPublic,
-        if (maxMembers != null) 'max_members': maxMembers,
-        if (settings != null) 'settings': settings,
-      };
-
-      print('📦 Body: $body');
-
-      final response = await _dio.put('/chats/$chatId', data: body);
-
-      print('📡 Response status: ${response.statusCode}');
-
-      final responseData = response.data as Map<String, dynamic>;
-
-      if (response.statusCode == 200) {
-        if (responseData['success'] == true) {
-          final data = responseData['data'] as Map<String, dynamic>?;
-
-          if (data != null) {
-            try {
-              final dataWithStringIds = Map<String, dynamic>.from(data);
-              if (dataWithStringIds.containsKey('id')) {
-                dataWithStringIds['id'] = _safeParseId(dataWithStringIds['id']);
-              }
-              if (dataWithStringIds.containsKey('created_by')) {
-                dataWithStringIds['created_by'] = _safeParseId(dataWithStringIds['created_by']);
-              }
-
-              final chat = Chat.fromJson(dataWithStringIds);
-              return ApiResponse<Chat>(
-                data: chat,
-                error: null,
-                statusCode: response.statusCode ?? 200,
-                success: true,
-              );
-            } catch (e) {
-              print('❌ Error parsing updated chat: $e');
-              return ApiResponse<Chat>(
-                data: null,
-                error: 'Error parsing chat response: $e',
-                statusCode: response.statusCode ?? 422,
-                success: false,
-              );
-            }
-          } else {
-            return ApiResponse<Chat>(
-              data: null,
-              error: 'No chat data in response',
-              statusCode: response.statusCode ?? 422,
-              success: false,
-            );
-          }
-        } else {
-          return ApiResponse<Chat>(
-            data: null,
-            error: responseData['message'] ?? 'Failed to update chat',
-            statusCode: response.statusCode ?? 400,
-            success: false,
-          );
-        }
-      } else {
-        return ApiResponse<Chat>(
-          data: null,
-          error: responseData['message'] ?? 'Server error: ${response.statusCode}',
-          statusCode: response.statusCode ?? 500,
-          success: false,
-        );
-      }
-    } on DioException catch (e) {
-      print('❌ Dio error in updateChat: $e');
-      return ApiResponse<Chat>(
-        data: null,
-        error: 'Network error: ${e.message}',
-        statusCode: e.response?.statusCode ?? 0,
-        success: false,
-      );
-    } catch (e) {
-      print('❌ Unexpected error in updateChat: $e');
-      return ApiResponse<Chat>(
-        data: null,
-        error: 'Unexpected error: $e',
+        error: 'Network error: ${e.toString()}',
         statusCode: 0,
         success: false,
       );
@@ -595,6 +315,7 @@ class ChatApi {
   }
 
   // 🎯 Получить сообщения чата
+  // lib/core/api/chat_api.dart - исправленный метод getMessages
   static Future<ApiResponse<List<Message>>> getMessages({
     required String chatId,
     int limit = 50,
@@ -604,98 +325,115 @@ class ChatApi {
     try {
       _initialize();
 
-      print('📤 GET /chats/$chatId/messages');
-
       final params = {
         'limit': limit,
         'offset': offset,
       };
 
+      print('📤 GET /chats/$chatId/messages with params: $params');
+
       final response = await _dio.get(
-        '/chats/$chatId/messages',
-        queryParameters: params,
-      );
+          '/chats/$chatId/messages', queryParameters: params);
+      final responseData = _safeConvertMap(response.data);
 
-      print('📡 Response status: ${response.statusCode}');
-
-      final responseData = response.data as Map<String, dynamic>;
-
-      if (response.statusCode == 200) {
-        if (responseData['success'] == true) {
-          dynamic messagesData;
-
-          if (responseData['data'] is Map) {
-            final data = responseData['data'] as Map<String, dynamic>;
-            if (data.containsKey('messages') && data['messages'] is List) {
-              messagesData = data['messages'];
-            } else {
-              messagesData = [];
-            }
-          } else if (responseData['data'] is List) {
-            messagesData = responseData['data'];
-          } else {
-            messagesData = [];
-          }
-
-          if (messagesData is List) {
-            final messages = messagesData
-                .where((item) => item is Map<String, dynamic>)
-                .map((item) {
-              final itemMap = Map<String, dynamic>.from(item as Map<String, dynamic>);
-              // Конвертируем ID в строки
-              if (itemMap.containsKey('id')) {
-                itemMap['id'] = _safeParseId(itemMap['id']);
-              }
-              if (itemMap.containsKey('chat_id')) {
-                itemMap['chat_id'] = _safeParseId(itemMap['chat_id']);
-              }
-              return Message.fromJson(itemMap, currentUserId);
-            })
-                .toList();
-
-            return ApiResponse<List<Message>>(
-              data: messages,
-              error: null,
-              statusCode: response.statusCode ?? 200,
-              success: true,
-            );
-          } else {
-            return ApiResponse<List<Message>>(
-              data: [],
-              error: 'Messages data is not a list',
-              statusCode: response.statusCode ?? 422,
-              success: false,
-            );
-          }
-        } else {
-          return ApiResponse<List<Message>>(
-            data: [],
-            error: responseData['message'] ?? 'Failed to get messages',
-            statusCode: response.statusCode ?? 400,
-            success: false,
-          );
+      // Безопасная проверка success
+      bool success = response.statusCode == 200 || response.statusCode == 201;
+      if (responseData.containsKey('success')) {
+        final successValue = responseData['success'];
+        if (successValue is bool) {
+          success = successValue;
+        } else if (successValue is String) {
+          success = successValue.toLowerCase() == 'true';
+        } else if (successValue is num) {
+          success = successValue == 1;
         }
-      } else {
+      }
+
+      if (success) {
+        List<dynamic> messagesData = [];
+
+        // Пробуем разные форматы ответа
+        try {
+          if (responseData.containsKey('data')) {
+            final data = responseData['data'];
+            if (data != null) {
+              final safeData = _safeConvertMap(data);
+              if (safeData.containsKey('messages')) {
+                final messages = safeData['messages'];
+                if (messages is List) {
+                  messagesData = messages;
+                } else {
+                  print('⚠️ messages field is not a List: ${messages
+                      .runtimeType}');
+                }
+              } else if (safeData is Map) {
+                // Если это Map, проверяем не список ли это сообщений в другом формате
+                print('⚠️ data is Map, looking for messages in keys: ${safeData
+                    .keys}');
+                // Пробуем найти любой ключ, который содержит список
+                for (var key in safeData.keys) {
+                  final value = safeData[key];
+                  if (value is List) {
+                    messagesData = value;
+                    print('✅ Found messages list in key: $key');
+                    break;
+                  }
+                }
+              }
+            }
+          } else if (responseData.containsKey('messages') &&
+              responseData['messages'] is List) {
+            messagesData = responseData['messages'] as List;
+          }
+        } catch (e) {
+          print('❌ Error parsing messages data: $e');
+        }
+
+        print('📄 Found ${messagesData.length} messages in response');
+
+        final List<Message> messages = [];
+        for (var item in messagesData) {
+          if (item == null) continue;
+
+          try {
+            final safeItem = _safeConvertMap(item);
+            final message = Message.fromJson(safeItem, currentUserId);
+
+            // Дополнительная диагностика
+            if (message.id.isEmpty) {
+              print('⚠️ Message with empty ID: $safeItem');
+              continue;
+            }
+
+            messages.add(message);
+          } catch (e) {
+            print('❌ Error parsing individual message: $e');
+            print('❌ Message data type: ${item.runtimeType}');
+            print('❌ Message data: $item');
+          }
+        }
+
+        print('✅ Successfully parsed ${messages.length} messages');
+
         return ApiResponse<List<Message>>(
-          data: [],
-          error: responseData['message'] ?? 'Server error: ${response.statusCode}',
-          statusCode: response.statusCode ?? 500,
-          success: false,
+          data: messages,
+          error: null,
+          statusCode: response.statusCode ?? 200,
+          success: true,
         );
       }
-    } on DioException catch (e) {
-      print('❌ Dio error in getMessages: $e');
+
       return ApiResponse<List<Message>>(
         data: [],
-        error: 'Network error: ${e.message}',
-        statusCode: e.response?.statusCode ?? 0,
+        error: responseData['message']?.toString() ?? 'Failed to get messages',
+        statusCode: response.statusCode ?? 400,
         success: false,
       );
     } catch (e) {
-      print('❌ Unexpected error in getMessages: $e');
+      print('❌ Error in getMessages: $e');
       return ApiResponse<List<Message>>(
         data: [],
-        error: 'Unexpected error: $e',
+        error: 'Network error: ${e.toString()}',
         statusCode: 0,
         success: false,
       );
@@ -710,17 +448,11 @@ class ChatApi {
     String? fileUrl,
     String? fileName,
     int? fileSize,
-    String? fileMimeType,
-    String? thumbnailUrl,
-    int? imageWidth,
-    int? imageHeight,
     String? replyTo,
     required String currentUserId,
   }) async {
     try {
       _initialize();
-
-      print('📤 POST /chats/$chatId/messages');
 
       final body = {
         'content': content,
@@ -728,65 +460,94 @@ class ChatApi {
         if (fileUrl != null) 'file_url': fileUrl,
         if (fileName != null) 'file_name': fileName,
         if (fileSize != null) 'file_size': fileSize,
-        if (fileMimeType != null) 'file_mime_type': fileMimeType,
-        if (thumbnailUrl != null) 'thumbnail_url': thumbnailUrl,
-        if (imageWidth != null) 'image_width': imageWidth,
-        if (imageHeight != null) 'image_height': imageHeight,
         if (replyTo != null) 'reply_to': replyTo,
       };
 
-      print('📦 Body: $body');
+      print('📤 POST /chats/$chatId/messages with body: $body');
 
       final response = await _dio.post('/chats/$chatId/messages', data: body);
+      final responseData = _safeConvertMap(response.data);
 
-      print('📡 Response status: ${response.statusCode}');
+      if ((response.statusCode == 200 || response.statusCode == 201) &&
+          responseData['success'] == true) {
+        if (responseData.containsKey('data')) {
+          final data = _safeConvertMap(responseData['data']);
+          final message = Message.fromJson(data, currentUserId);
 
-      final responseData = response.data as Map<String, dynamic>;
-
-      if (response.statusCode == 201 || response.statusCode == 200) {
-        if (responseData['success'] == true && responseData['data'] != null) {
-          final data = responseData['data'] as Map<String, dynamic>;
-          final dataWithStringIds = Map<String, dynamic>.from(data);
-          if (dataWithStringIds.containsKey('id')) {
-            dataWithStringIds['id'] = _safeParseId(dataWithStringIds['id']);
-          }
-
-          final message = Message.fromJson(dataWithStringIds, currentUserId);
           return ApiResponse<Message>(
             data: message,
             error: null,
             statusCode: response.statusCode ?? 201,
             success: true,
           );
-        } else {
-          return ApiResponse<Message>(
-            data: null,
-            error: responseData['message'] ?? 'Failed to send message',
-            statusCode: response.statusCode ?? 400,
-            success: false,
-          );
         }
-      } else {
-        return ApiResponse<Message>(
-          data: null,
-          error: responseData['message'] ?? 'Server error',
-          statusCode: response.statusCode ?? 500,
-          success: false,
-        );
       }
-    } on DioException catch (e) {
-      print('❌ Dio error in sendMessage: $e');
+
       return ApiResponse<Message>(
         data: null,
-        error: 'Network error: ${e.message}',
-        statusCode: e.response?.statusCode ?? 0,
+        error: responseData['message']?.toString() ?? 'Failed to send message',
+        statusCode: response.statusCode ?? 400,
         success: false,
       );
     } catch (e) {
-      print('❌ Unexpected error in sendMessage: $e');
+      print('❌ Error in sendMessage: $e');
       return ApiResponse<Message>(
         data: null,
-        error: 'Unexpected error: $e',
+        error: 'Network error: ${e.toString()}',
+        statusCode: 0,
+        success: false,
+      );
+    }
+  }
+
+  // 🎯 Присоединиться к чату
+  static Future<ApiResponse<bool>> joinChat(String chatId) async {
+    try {
+      _initialize();
+
+      print('📤 POST /chats/$chatId/join');
+
+      final response = await _dio.post('/chats/$chatId/join');
+      final responseData = _safeConvertMap(response.data);
+
+      return ApiResponse<bool>(
+        data: responseData['success'] == true,
+        error: responseData['message']?.toString(),
+        statusCode: response.statusCode ?? 200,
+        success: responseData['success'] == true,
+      );
+    } catch (e) {
+      print('❌ Error in joinChat: $e');
+      return ApiResponse<bool>(
+        data: false,
+        error: 'Network error: ${e.toString()}',
+        statusCode: 0,
+        success: false,
+      );
+    }
+  }
+
+  // 🎯 Выйти из чата
+  static Future<ApiResponse<bool>> leaveChat(String chatId) async {
+    try {
+      _initialize();
+
+      print('📤 POST /chats/$chatId/leave');
+
+      final response = await _dio.post('/chats/$chatId/leave');
+      final responseData = _safeConvertMap(response.data);
+
+      return ApiResponse<bool>(
+        data: responseData['success'] == true,
+        error: responseData['message']?.toString(),
+        statusCode: response.statusCode ?? 200,
+        success: responseData['success'] == true,
+      );
+    } catch (e) {
+      print('❌ Error in leaveChat: $e');
+      return ApiResponse<bool>(
+        data: false,
+        error: 'Network error: ${e.toString()}',
         statusCode: 0,
         success: false,
       );
@@ -801,95 +562,86 @@ class ChatApi {
     try {
       _initialize();
 
-      print('📤 POST /chats/$chatId/read');
-
       final body = {
         'message_ids': messageIds,
       };
 
-      print('📦 Body: $body');
+      print('📤 POST /chats/$chatId/read with body: $body');
 
       final response = await _dio.post('/chats/$chatId/read', data: body);
+      final responseData = _safeConvertMap(response.data);
 
-      print('📡 Response status: ${response.statusCode}');
-
-      final responseData = response.data as Map<String, dynamic>;
-
-      if (response.statusCode == 200) {
-        return ApiResponse<bool>(
-          data: responseData['success'] == true,
-          error: responseData['message'],
-          statusCode: response.statusCode ?? 200,
-          success: responseData['success'] == true,
-        );
-      } else {
-        return ApiResponse<bool>(
-          data: false,
-          error: responseData['message'] ?? 'Server error',
-          statusCode: response.statusCode ?? 500,
-          success: false,
-        );
-      }
-    } on DioException catch (e) {
-      print('❌ Dio error in markAsRead: $e');
       return ApiResponse<bool>(
-        data: false,
-        error: 'Network error: ${e.message}',
-        statusCode: e.response?.statusCode ?? 0,
-        success: false,
+        data: responseData['success'] == true,
+        error: responseData['message']?.toString(),
+        statusCode: response.statusCode ?? 200,
+        success: responseData['success'] == true,
       );
     } catch (e) {
-      print('❌ Unexpected error in markAsRead: $e');
+      print('❌ Error in markAsRead: $e');
       return ApiResponse<bool>(
         data: false,
-        error: 'Unexpected error: $e',
+        error: 'Network error: ${e.toString()}',
         statusCode: 0,
         success: false,
       );
     }
   }
 
-  // 🎯 Удалить чат
-  static Future<ApiResponse<bool>> deleteChat(String chatId) async {
+  // 🎯 Получить публичные каналы (без авторизации)
+  static Future<ApiResponse<List<Chat>>> getPublicChannels({
+    String? category,
+    String? search,
+    int limit = 20,
+    int offset = 0,
+  }) async {
     try {
       _initialize();
 
-      print('📤 DELETE /chats/$chatId');
+      final params = {
+        if (category != null) 'category': category,
+        if (search != null) 'search': search,
+        'limit': limit,
+        'offset': offset,
+      };
 
-      final response = await _dio.delete('/chats/$chatId');
+      print('📤 GET /channels with params: $params');
 
-      print('📡 Response status: ${response.statusCode}');
+      final response = await _dio.get('/channels', queryParameters: params);
+      final responseData = _safeConvertMap(response.data);
 
-      final responseData = response.data as Map<String, dynamic>;
+      if (response.statusCode == 200 && responseData['success'] == true) {
+        if (responseData.containsKey('data') &&
+            responseData['data'] is Map &&
+            (_safeConvertMap(responseData['data'])).containsKey('chats')) {
+          final dataMap = _safeConvertMap(responseData['data']);
+          final chatsData = (dataMap['chats'] as List?) ?? [];
+          final chats = chatsData
+              .where((item) => item != null)
+              .map((item) => Chat.fromJson(_safeConvertMap(item)))
+              .toList();
 
-      if (response.statusCode == 200) {
-        return ApiResponse<bool>(
-          data: responseData['success'] == true,
-          error: responseData['message'],
-          statusCode: response.statusCode ?? 200,
-          success: responseData['success'] == true,
-        );
-      } else {
-        return ApiResponse<bool>(
-          data: false,
-          error: responseData['message'] ?? 'Server error',
-          statusCode: response.statusCode ?? 500,
-          success: false,
-        );
+          return ApiResponse<List<Chat>>(
+            data: chats,
+            error: null,
+            statusCode: 200,
+            success: true,
+          );
+        }
       }
-    } on DioException catch (e) {
-      print('❌ Dio error in deleteChat: $e');
-      return ApiResponse<bool>(
-        data: false,
-        error: 'Network error: ${e.message}',
-        statusCode: e.response?.statusCode ?? 0,
+
+      return ApiResponse<List<Chat>>(
+        data: [],
+        error: responseData['message']?.toString() ??
+            'Failed to load public channels',
+        statusCode: response.statusCode ?? 400,
         success: false,
       );
     } catch (e) {
-      print('❌ Unexpected error in deleteChat: $e');
-      return ApiResponse<bool>(
-        data: false,
-        error: 'Unexpected error: $e',
+      print('❌ Error in getPublicChannels: $e');
+      return ApiResponse<List<Chat>>(
+        data: [],
+        error: 'Network error: ${e.toString()}',
         statusCode: 0,
         success: false,
       );

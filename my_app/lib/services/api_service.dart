@@ -319,59 +319,6 @@ class ApiService {
     };
   }
 
-  static Future<Map<String, dynamic>> login(String email, String password) async {
-    await Future.delayed(const Duration(seconds: 1));
-
-    if (email.isEmpty || password.isEmpty) {
-      throw _createHttpException('Email и пароль обязательны');
-    }
-
-    await AuthService.saveToken('mock_jwt_token_${DateTime.now().millisecondsSinceEpoch}');
-
-    _mockUser = {
-      ..._mockUser,
-      'email': email,
-      'name': email.split('@').first,
-    };
-
-    await AuthService.saveUser(_mockUser);
-
-    return {
-      'success': true,
-      'message': 'Вход выполнен успешно',
-      'token': 'mock_jwt_token_${DateTime.now().millisecondsSinceEpoch}',
-      'user': _mockUser,
-    };
-  }
-
-  static Future<Map<String, dynamic>> register(String name, String email, String password) async {
-    await Future.delayed(const Duration(seconds: 1));
-
-    if (name.isEmpty || email.isEmpty || password.isEmpty) {
-      throw _createHttpException('Все поля обязательны');
-    }
-
-    final token = 'mock_jwt_token_${DateTime.now().millisecondsSinceEpoch}';
-    await AuthService.saveToken(token);
-
-    _mockUser = {
-      'id': 'user_${DateTime.now().millisecondsSinceEpoch}',
-      'name': name,
-      'email': email,
-      'avatar': 'https://ui-avatars.com/api/?name=${Uri.encodeComponent(name)}&background=random',
-      'followers': 0,
-      'following': 0,
-    };
-
-    await AuthService.saveUser(_mockUser);
-
-    return {
-      'success': true,
-      'message': 'Регистрация выполнена успешно',
-      'token': token,
-      'user': _mockUser,
-    };
-  }
 
   static Future<List<dynamic>> getNews({
     int page = 0,

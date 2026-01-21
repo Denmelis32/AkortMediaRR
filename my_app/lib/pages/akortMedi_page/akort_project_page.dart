@@ -4,8 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
+import '../../core/models/project.dart';
+import '../../providers/akort_providers/project_provider.dart';
 
-import '../../providers/akort_providers/game_provider.dart';
 class AkortProjectsPage extends StatefulWidget {
   const AkortProjectsPage({super.key});
 
@@ -18,10 +19,12 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
   int _visibleProjects = 12;
   bool _isLoadingMore = false;
   bool _showBackToTop = false;
+  int _currentPage = 1;
+  bool _hasMore = true;
 
   // Типы проектов для разделов
   final List<String> _projectSections = [
-    'Мои игры',
+    'Мои проекты',
     'Популярные',
     'Рекомендации',
     'Новые'
@@ -31,17 +34,26 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
   void initState() {
     super.initState();
     _scrollController.addListener(_scrollListener);
+
+    // Загружаем начальные данные
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final provider = Provider.of<ProjectProvider>(context, listen: false);
+      provider.loadProjects();
+      provider.loadProjectTypes();
+      provider.loadCategories();
+    });
   }
 
   void _scrollListener() {
-    final provider = Provider.of<GameProvider>(context, listen: false);
-    final filteredGames = provider.filteredGames;
+    final provider = Provider.of<ProjectProvider>(context, listen: false);
+    final projects = provider.projects;
 
     if (_scrollController.position.pixels >=
         _scrollController.position.maxScrollExtent - 300 &&
         !_isLoadingMore &&
-        _visibleProjects < filteredGames.length) {
-      _loadMoreGames();
+        _hasMore &&
+        _visibleProjects < projects.length) {
+      _loadMoreProjects();
     }
 
     // Показывать/скрывать кнопку "Наверх"
@@ -52,15 +64,26 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
     }
   }
 
-  Future<void> _loadMoreGames() async {
-    if (_isLoadingMore) return;
+  Future<void> _loadMoreProjects() async {
+    if (_isLoadingMore || !_hasMore) return;
 
     setState(() => _isLoadingMore = true);
-    await Future.delayed(const Duration(milliseconds: 800));
-    setState(() {
-      _visibleProjects += 8;
-      _isLoadingMore = false;
-    });
+
+    try {
+      _currentPage++;
+      final provider = Provider.of<ProjectProvider>(context, listen: false);
+      await provider.loadProjects(page: _currentPage);
+
+      // Проверяем, есть ли еще проекты
+      final currentCount = provider.projects.length;
+      _hasMore = currentCount >= (_currentPage * 20);
+    } catch (e) {
+      print('Error loading more projects: $e');
+    } finally {
+      setState(() {
+        _isLoadingMore = false;
+      });
+    }
   }
 
   void _scrollToTop() {
@@ -77,26 +100,23 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
     super.dispose();
   }
 
-  void _showGameDetails(BuildContext context, Game game) {
-    // Проверяем тип игры
+  void _showProjectDetails(BuildContext context, Project project) {
+    Navigator.of(context).push(
+      CupertinoPageRoute(
+        builder: (context) =>
+            ProjectDetailsPage(
+              project: project,
+              onAddToMyProjects: () {
+                // Здесь можно реализовать добавление в "Мои проекты"
+              },
+            ),
+        fullscreenDialog: true,
+      ),
+    );
+  }
 
-      Navigator.of(context).push(
-        CupertinoPageRoute(
-          builder: (context) => GameDetailsPage(
-            game: game,
-            onAddToMyGames: () {
-              Provider.of<GameProvider>(context, listen: false).addToMyGames(game.id);
-            },
-          ),
-          fullscreenDialog: true,
-        ),
-      );
-    }
-
-
-  void _showCategoryInfo(BuildContext context, Category category) {
-    final provider = Provider.of<GameProvider>(context, listen: false);
-    final count = provider.games.where((p) => p.category == category.name).length;
+  void _showCategoryInfo(BuildContext context, ProjectCategory category) {
+    final provider = Provider.of<ProjectProvider>(context, listen: false);
 
     showCupertinoModalPopup(
       context: context,
@@ -105,7 +125,7 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
         message: Text(
-          '$count игр в этой категории',
+          'Категория проектов',
           style: TextStyle(
             fontSize: 14,
             color: CupertinoColors.secondaryLabel.resolveFrom(context),
@@ -115,9 +135,9 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
           CupertinoActionSheetAction(
             onPressed: () {
               Navigator.pop(context);
-              provider.setSelectedCategory(provider.categories.indexOf(category));
+              // Здесь можно реализовать фильтрацию по категории
             },
-            child: const Text('Показать все игры'),
+            child: const Text('Показать все проекты'),
           ),
         ],
         cancelButton: CupertinoActionSheetAction(
@@ -131,8 +151,17 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
   }
 
   void _showStudioStats(BuildContext context) {
-    final provider = Provider.of<GameProvider>(context, listen: false);
-    final stats = provider.studioStats;
+    final provider = Provider.of<ProjectProvider>(context, listen: false);
+
+    // Получаем статистику из проектов
+    final totalProjects = provider.projects.length;
+    final totalViews = provider.projects.fold(
+        0, (sum, project) => sum + project.views);
+    final totalLikes = provider.projects.fold(
+        0, (sum, project) => sum + project.likes);
+    final avgRating = provider.projects.isEmpty ? 0.0 :
+    provider.projects.fold(0.0, (sum, project) => sum + project.averageRating) /
+        totalProjects;
 
     showCupertinoModalPopup(
       context: context,
@@ -144,13 +173,10 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const SizedBox(height: 12),
-            _buildStatRow('Всего игр', stats.totalProjects.toString()),
-            _buildStatRow('Релизов', stats.releasedProjects.toString()),
-            _buildStatRow('Скачиваний', stats.totalDownloads),
-            _buildStatRow('Активных игроков', stats.activeUsers),
-            _buildStatRow('Размер команды', '${stats.teamSize} человек'),
-            _buildStatRow('Основана в', stats.foundedYear.toString()),
-            _buildStatRow('Средний рейтинг', stats.avgRating.toStringAsFixed(1)),
+            _buildStatRow('Всего проектов', totalProjects.toString()),
+            _buildStatRow('Просмотров', totalViews.toString()),
+            _buildStatRow('Лайков', totalLikes.toString()),
+            _buildStatRow('Средний рейтинг', avgRating.toStringAsFixed(1)),
           ],
         ),
         cancelButton: CupertinoActionSheetAction(
@@ -186,58 +212,79 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
     );
   }
 
-  void _showAddSuccessNotification(String gameTitle) {
+  void _showAddSuccessNotification(String projectTitle) {
     showCupertinoDialog(
       context: context,
       builder: (context) => CupertinoAlertDialog(
-        title: const Text('Игра добавлена'),
-        content: Text('"$gameTitle" добавлена в ваши игры'),
+        title: const Text('Проект добавлен'),
+        content: Text('"$projectTitle" добавлен в ваши проекты'),
         actions: [
           CupertinoDialogAction(
             onPressed: () {
               Navigator.pop(context);
-              Provider.of<GameProvider>(context, listen: false).setSelectedSection(0);
             },
-            child: const Text('Перейти к моим играм'),
-          ),
-          CupertinoDialogAction(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Остаться здесь'),
+            child: const Text('Ок'),
           ),
         ],
       ),
     );
   }
 
-  Future<void> _addNewGame() async {
-    final provider = Provider.of<GameProvider>(context, listen: false);
+  Future<void> _addNewProject() async {
+    final provider = Provider.of<ProjectProvider>(context, listen: false);
 
     await showCupertinoModalPopup(
       context: context,
-      builder: (context) => AddGameDialog(
-        onAddGame: (title, description, category, coverImage) async {
+      builder: (context) =>
+          AddProjectDialog(
+            projectTypes: provider.projectTypes,
+            onAddProject: (title, description, typeId, coverImage) async {
           Navigator.pop(context);
 
-          await provider.addNewGame(
+          final result = await provider.createProject(
             title: title,
-            description: description,
-            category: category,
-            coverImage: coverImage,
+            typeId: typeId,
+            shortDescription: description,
+            posterUrl: coverImage?.path,
           );
 
-          provider.setSelectedSection(0);
-          _showAddSuccessNotification(title);
+          if (result['success'] == true) {
+            _showAddSuccessNotification(title);
+            // Обновляем список проектов
+            provider.loadProjects();
+          } else {
+            _showErrorDialog(context, result['error'] ?? 'Неизвестная ошибка');
+          }
         },
       ),
     );
   }
 
-
+  void _showErrorDialog(BuildContext context, String error) {
+    showCupertinoDialog(
+      context: context,
+      builder: (context) =>
+          CupertinoAlertDialog(
+            title: const Text('Ошибка'),
+            content: Text(error),
+            actions: [
+              CupertinoDialogAction(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Ок'),
+              ),
+            ],
+          ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<GameProvider>(
+    return Consumer<ProjectProvider>(
       builder: (context, provider, child) {
+        final projects = provider.projects.take(_visibleProjects).toList();
+        final myProjects = provider.myProjects;
+        final isLoading = provider.isLoading;
+
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: SystemUiOverlayStyle.dark.copyWith(
             statusBarColor: Colors.transparent,
@@ -260,19 +307,19 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                     onPressed: () => _showStudioStats(context),
                     child: Icon(
                       CupertinoIcons.chart_bar,
-                      color: GameProvider.iosSystemBlue,
+                      color: _iosSystemBlue,
                       size: 22,
                     ),
                   ),
                   const SizedBox(width: 12),
                   CupertinoButton(
                     padding: EdgeInsets.zero,
-                    onPressed: _addNewGame,
+                    onPressed: _addNewProject,
                     child: Container(
                       width: 32,
                       height: 32,
                       decoration: BoxDecoration(
-                        color: GameProvider.iosSystemBlue,
+                        color: _iosSystemBlue,
                         borderRadius: BorderRadius.circular(16),
                       ),
                       child: const Icon(
@@ -296,7 +343,6 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                 isTablet ? 24.0 : 32.0;
 
                 final crossAxisCount = isMobile ? 2 : isTablet ? 3 : 4;
-                final visibleGames = provider.filteredGames.take(_visibleProjects).toList();
 
                 return Stack(
                   children: [
@@ -316,7 +362,7 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                           ),
                         ),
 
-                        // 🍎 РАЗДЕЛЫ ИГР
+                        // 🍎 РАЗДЕЛЫ ПРОЕКТОВ
                         SliverPadding(
                           padding: EdgeInsets.fromLTRB(horizontalPadding, 20, horizontalPadding, 16),
                           sliver: SliverToBoxAdapter(
@@ -328,55 +374,80 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                                 itemCount: _projectSections.length,
                                 itemBuilder: (context, index) {
                                   final section = _projectSections[index];
-                                  final isSelected = provider.selectedSection == index;
-                                  final gameCount = index == 0 ? provider.myGames.length :
-                                  index == 1 ? provider.popularGames.length :
-                                  index == 2 ? provider.recommendedGames.length :
-                                  provider.newGames.length;
+                                  final projectCount = index == 0 ? myProjects
+                                      .length : projects.length;
 
                                   return Padding(
                                     padding: EdgeInsets.only(right: index == _projectSections.length - 1 ? 0 : 8),
                                     child: CupertinoButton(
                                       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
                                       onPressed: () {
-                                        provider.setSelectedSection(index);
                                         setState(() {
                                           _visibleProjects = 12;
                                         });
                                       },
-                                      color: isSelected ? GameProvider.iosSystemBlue.withOpacity(0.9) : CupertinoColors.secondarySystemBackground.resolveFrom(context),
+                                      color: index == 0 ? _iosSystemBlue
+                                          .withOpacity(0.9) : CupertinoColors
+                                          .secondarySystemBackground
+                                          .resolveFrom(context),
                                       borderRadius: BorderRadius.circular(24),
                                       pressedOpacity: 0.7,
                                       child: Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          if (index == 0) Icon(CupertinoIcons.person_fill, size: 16, color: isSelected ? Colors.white : GameProvider.iosSystemBlue),
-                                          if (index == 1) Icon(CupertinoIcons.flame_fill, size: 16, color: isSelected ? Colors.white : GameProvider.iosSystemOrange),
-                                          if (index == 2) Icon(CupertinoIcons.star_fill, size: 16, color: isSelected ? Colors.white : GameProvider.iosSystemYellow),
-                                          if (index == 3) Icon(CupertinoIcons.sparkles, size: 16, color: isSelected ? Colors.white : GameProvider.iosSystemTeal),
+                                          if (index == 0) Icon(
+                                              CupertinoIcons.person_fill,
+                                              size: 16,
+                                              color: index == 0
+                                                  ? Colors.white
+                                                  : _iosSystemBlue),
+                                          if (index == 1) Icon(
+                                              CupertinoIcons.flame_fill,
+                                              size: 16,
+                                              color: index == 1
+                                                  ? Colors.white
+                                                  : _iosSystemOrange),
+                                          if (index == 2) Icon(
+                                              CupertinoIcons.star_fill,
+                                              size: 16,
+                                              color: index == 2
+                                                  ? Colors.white
+                                                  : _iosSystemYellow),
+                                          if (index == 3) Icon(
+                                              CupertinoIcons.sparkles, size: 16,
+                                              color: index == 3
+                                                  ? Colors.white
+                                                  : _iosSystemTeal),
                                           const SizedBox(width: 6),
                                           Text(
                                             section,
                                             style: TextStyle(
                                               fontSize: 14,
                                               fontWeight: FontWeight.w600,
-                                              color: isSelected ? Colors.white : CupertinoColors.label.resolveFrom(context),
+                                              color: index == 0
+                                                  ? Colors.white
+                                                  : CupertinoColors.label
+                                                  .resolveFrom(context),
                                             ),
                                           ),
-                                          if (gameCount > 0) ...[
+                                          if (projectCount > 0) ...[
                                             const SizedBox(width: 8),
                                             Container(
                                               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                                               decoration: BoxDecoration(
-                                                color: isSelected ? Colors.white.withOpacity(0.2) : GameProvider.iosSystemGray5,
+                                                color: index == 0
+                                                    ? Colors.white.withOpacity(
+                                                    0.2)
+                                                    : _iosSystemGray5,
                                                 borderRadius: BorderRadius.circular(12),
                                               ),
                                               child: Text(
-                                                '$gameCount',
+                                                '$projectCount',
                                                 style: TextStyle(
                                                   fontSize: 12,
                                                   fontWeight: FontWeight.w700,
-                                                  color: isSelected ? Colors.white : GameProvider.iosSystemGray,
+                                                  color: index == 0 ? Colors
+                                                      .white : _iosSystemGray,
                                                 ),
                                               ),
                                             ),
@@ -414,133 +485,104 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                                   child: Row(
                                     children: [
                                       const SizedBox(width: 16),
-                                      Icon(CupertinoIcons.search, color: GameProvider.iosSystemGray2, size: 20),
+                                      Icon(CupertinoIcons.search,
+                                          color: _iosSystemGray2, size: 20),
                                       const SizedBox(width: 12),
                                       Expanded(
                                         child: CupertinoTextField(
-                                          controller: provider.searchController,
-                                          placeholder: 'Поиск игр, разработчиков...',
-                                          placeholderStyle: TextStyle(color: GameProvider.iosSystemGray3, fontSize: 15),
+                                          placeholder: 'Поиск проектов...',
+                                          placeholderStyle: TextStyle(
+                                              color: _iosSystemGray3,
+                                              fontSize: 15),
                                           style: TextStyle(color: CupertinoColors.label.resolveFrom(context), fontSize: 15),
                                           decoration: null,
-                                          cursorColor: GameProvider.iosSystemBlue,
+                                          cursorColor: _iosSystemBlue,
                                           cursorHeight: 18,
                                           cursorWidth: 2,
                                           autocorrect: false,
                                           enableSuggestions: true,
                                           onChanged: (value) {
-                                            provider.setSearchQuery(value);
+                                            // Можно добавить поиск позже
                                           },
                                         ),
                                       ),
-                                      if (provider.searchQuery.isNotEmpty)
-                                        CupertinoButton(
-                                          padding: const EdgeInsets.all(8),
-                                          onPressed: provider.clearSearch,
-                                          child: Icon(CupertinoIcons.xmark_circle_fill,
-                                              color: GameProvider.iosSystemGray3, size: 20),
-                                        ),
                                       const SizedBox(width: 8),
                                     ],
                                   ),
                                 ),
-                                const SizedBox(height: 12),
-
-                                // Быстрые фильтры
-                                if (provider.searchQuery.isNotEmpty || provider.selectedCategory != 0)
-                                  Row(
-                                    children: [
-                                      if (provider.searchQuery.isNotEmpty)
-                                        _buildQuickFilterChip(
-                                          label: 'Поиск: "${provider.searchQuery}"',
-                                          icon: CupertinoIcons.search,
-                                          onTap: provider.clearSearch,
-                                        ),
-                                      if (provider.selectedCategory != 0)
-                                        _buildQuickFilterChip(
-                                          label: provider.categories[provider.selectedCategory].name,
-                                          icon: provider.categories[provider.selectedCategory].icon,
-                                          onTap: () => provider.setSelectedCategory(0),
-                                        ),
-                                      const Spacer(),
-                                      CupertinoButton(
-                                        padding: EdgeInsets.zero,
-                                        onPressed: provider.clearFilters,
-                                        child: Text('Очистить все',
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            color: GameProvider.iosSystemBlue,
-                                            fontWeight: FontWeight.w500,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
                               ],
                             ),
                           ),
                         ),
 
                         // 🍎 КАТЕГОРИИ
-                        SliverPadding(
-                          padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
-                          sliver: SliverToBoxAdapter(
-                            child: SizedBox(
-                              height: 48,
-                              child: ListView.builder(
-                                scrollDirection: Axis.horizontal,
-                                physics: const BouncingScrollPhysics(),
-                                itemCount: provider.categories.length,
-                                itemBuilder: (context, index) {
-                                  final category = provider.categories[index];
-                                  final isSelected = provider.selectedCategory == index;
-                                  return Padding(
-                                    padding: EdgeInsets.only(right: index == provider.categories.length - 1 ? 0 : 8),
-                                    child: CupertinoButton(
-                                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                                      onPressed: () {
-                                        provider.setSelectedCategory(index);
-                                        setState(() {
-                                          _visibleProjects = 12;
-                                        });
-                                      },
-                                      onLongPress: () => _showCategoryInfo(context, category),
-                                      color: isSelected ? category.color.withOpacity(0.9) : CupertinoColors.secondarySystemBackground.resolveFrom(context),
-                                      borderRadius: BorderRadius.circular(24),
-                                      pressedOpacity: 0.7,
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            category.icon,
-                                            size: 16,
-                                            color: isSelected ? Colors.white : category.color,
-                                          ),
-                                          const SizedBox(width: 6),
-                                          Flexible(
-                                            child: Text(
-                                              category.name,
-                                              style: TextStyle(
-                                                fontSize: 14,
-                                                fontWeight: FontWeight.w600,
-                                                color: isSelected ? Colors.white : CupertinoColors.label.resolveFrom(context),
-                                              ),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
+                        if (provider.categories.isNotEmpty)
+                          SliverPadding(
+                            padding: EdgeInsets.symmetric(
+                                horizontal: horizontalPadding),
+                            sliver: SliverToBoxAdapter(
+                              child: SizedBox(
+                                height: 48,
+                                child: ListView.builder(
+                                  scrollDirection: Axis.horizontal,
+                                  physics: const BouncingScrollPhysics(),
+                                  itemCount: provider.categories.length,
+                                  itemBuilder: (context, index) {
+                                    final category = provider.categories[index];
+                                    return Padding(
+                                      padding: EdgeInsets.only(right: index ==
+                                          provider.categories.length - 1
+                                          ? 0
+                                          : 8),
+                                      child: CupertinoButton(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 16, vertical: 8),
+                                        onPressed: () {
+                                          // Можно добавить фильтрацию по категории
+                                        },
+                                        onLongPress: () =>
+                                            _showCategoryInfo(
+                                                context, category),
+                                        color: CupertinoColors
+                                            .secondarySystemBackground
+                                            .resolveFrom(context),
+                                        borderRadius: BorderRadius.circular(24),
+                                        pressedOpacity: 0.7,
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              Icons.category,
+                                              size: 16,
+                                              color: _getCategoryColor(
+                                                  category),
                                             ),
-                                          ),
-                                        ],
+                                            const SizedBox(width: 6),
+                                            Flexible(
+                                              child: Text(
+                                                category.name,
+                                                style: TextStyle(
+                                                  fontSize: 14,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: CupertinoColors.label
+                                                      .resolveFrom(context),
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                                  );
-                                },
+                                    );
+                                  },
+                                ),
                               ),
                             ),
                           ),
-                        ),
 
-                        // 🍎 ЗАГОЛОВОК ИГР
-                        if (visibleGames.isNotEmpty)
+                        // 🍎 ЗАГОЛОВОК ПРОЕКТОВ
+                        if (projects.isNotEmpty)
                           SliverPadding(
                             padding: EdgeInsets.fromLTRB(horizontalPadding, 24, horizontalPadding, 16),
                             sliver: SliverToBoxAdapter(
@@ -552,24 +594,23 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
-                                        Text(
-                                          _projectSections[provider.selectedSection],
+                                        const Text(
+                                          'Все проекты',
                                           style: TextStyle(
-                                            fontSize: isMobile ? 22 : 26,
+                                            fontSize: 22,
                                             fontWeight: FontWeight.w900,
-                                            color: CupertinoColors.label.resolveFrom(context),
+                                            color: CupertinoColors.label,
                                           ),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                         ),
                                         const SizedBox(height: 4),
                                         Text(
-                                          provider.selectedSection == 0
-                                              ? '${provider.myGames.length} игр в вашей коллекции'
-                                              : '${provider.filteredGames.length} игр доступно',
+                                          '${provider.projects
+                                              .length} проектов доступно',
                                           style: TextStyle(
                                             fontSize: 13,
-                                            color: GameProvider.iosSystemGray2,
+                                            color: _iosSystemGray2,
                                           ),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
@@ -577,41 +618,61 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                                       ],
                                     ),
                                   ),
-                                  // Кнопка добавления игры (только не в разделе "Мои игры")
-                                  if (provider.selectedSection != 0)
-                                    CupertinoButton(
-                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                      onPressed: _addNewGame,
-                                      color: GameProvider.iosSystemGreen,
-                                      borderRadius: BorderRadius.circular(12),
-                                      pressedOpacity: 0.7,
-                                      child: const Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(CupertinoIcons.add, size: 14, color: Colors.white),
-                                          SizedBox(width: 4),
-                                          Flexible(
-                                            child: Text(
-                                              'Добавить',
-                                              style: TextStyle(
-                                                fontSize: 13,
-                                                color: Colors.white,
-                                                fontWeight: FontWeight.w500,
-                                              ),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
+                                  CupertinoButton(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12, vertical: 6),
+                                    onPressed: _addNewProject,
+                                    color: _iosSystemGreen,
+                                    borderRadius: BorderRadius.circular(12),
+                                    pressedOpacity: 0.7,
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(CupertinoIcons.add, size: 14,
+                                            color: Colors.white),
+                                        SizedBox(width: 4),
+                                        Flexible(
+                                          child: Text(
+                                            'Добавить',
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.w500,
                                             ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
                                           ),
-                                        ],
-                                      ),
+                                        ),
+                                      ],
                                     ),
+                                  ),
                                 ],
                               ),
                             ),
                           ),
 
-                        // 🍎 ПУСТОЕ СОСТОЯНИЕ ДЛЯ "МОИ ИГРЫ"
-                        if (provider.selectedSection == 0 && provider.myGames.isEmpty)
+                        // 🍎 ПУСТОЕ СОСТОЯНИЕ
+                        if (isLoading && projects.isEmpty)
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: EdgeInsets.all(horizontalPadding),
+                              child: Column(
+                                children: [
+                                  const SizedBox(height: 40),
+                                  const CupertinoActivityIndicator(radius: 20),
+                                  const SizedBox(height: 16),
+                                  Text('Загрузка проектов...',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      color: _iosSystemGray2,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+
+                        if (!isLoading && projects.isEmpty)
                           SliverToBoxAdapter(
                             child: Padding(
                               padding: EdgeInsets.all(horizontalPadding),
@@ -627,13 +688,13 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                                     child: Column(
                                       children: [
                                         Icon(
-                                          CupertinoIcons.game_controller,
+                                          CupertinoIcons.folder,
                                           size: 64,
-                                          color: GameProvider.iosSystemGray4,
+                                          color: _iosSystemGray4,
                                         ),
                                         const SizedBox(height: 16),
                                         const Text(
-                                          'У вас пока нет игр',
+                                          'Пока нет проектов',
                                           style: TextStyle(
                                             fontSize: 18,
                                             fontWeight: FontWeight.w600,
@@ -641,10 +702,10 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                                         ),
                                         const SizedBox(height: 8),
                                         Text(
-                                          'Добавьте игры из других разделов или создайте свою',
+                                          'Создайте первый проект в студии',
                                           style: TextStyle(
                                             fontSize: 14,
-                                            color: GameProvider.iosSystemGray2,
+                                            color: _iosSystemGray2,
                                           ),
                                           textAlign: TextAlign.center,
                                         ),
@@ -653,10 +714,10 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                                           width: double.infinity,
                                           height: 48,
                                           child: CupertinoButton(
-                                            onPressed: _addNewGame,
-                                            color: GameProvider.iosSystemBlue,
+                                            onPressed: _addNewProject,
+                                            color: _iosSystemBlue,
                                             borderRadius: BorderRadius.circular(12),
-                                            child: const Text('Добавить игру'),
+                                            child: const Text('Создать проект'),
                                           ),
                                         ),
                                       ],
@@ -668,8 +729,8 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                             ),
                           ),
 
-                        // 🍎 СЕТКА ИГР
-                        if (visibleGames.isNotEmpty && !(provider.selectedSection == 0 && provider.myGames.isEmpty))
+                        // 🍎 СЕТКА ПРОЕКТОВ
+                        if (projects.isNotEmpty)
                           SliverPadding(
                             padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
                             sliver: SliverGrid(
@@ -681,16 +742,18 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                               ),
                               delegate: SliverChildBuilderDelegate(
                                     (context, index) {
-                                  final game = visibleGames[index];
-                                  return _buildGameCard(game, index, isMobile, context, provider);
+                                      final project = projects[index];
+                                      return _buildProjectCard(
+                                          project, index, isMobile, context,
+                                          provider);
                                 },
-                                childCount: visibleGames.length,
+                                childCount: projects.length,
                               ),
                             ),
                           ),
 
                         // 🍎 ИНДИКАТОР ЗАГРУЗКИ
-                        if (_isLoadingMore && _visibleProjects < provider.filteredGames.length)
+                        if (_isLoadingMore && _hasMore)
                           SliverToBoxAdapter(
                             child: Padding(
                               padding: const EdgeInsets.symmetric(vertical: 32),
@@ -698,13 +761,13 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                                 children: [
                                   CupertinoActivityIndicator(
                                     radius: 14,
-                                    color: GameProvider.iosSystemBlue,
+                                    color: _iosSystemBlue,
                                   ),
                                   const SizedBox(height: 12),
-                                  Text('Загрузка игр...',
+                                  Text('Загрузка проектов...',
                                     style: TextStyle(
                                       fontSize: 13,
-                                      color: GameProvider.iosSystemGray2,
+                                      color: _iosSystemGray2,
                                     ),
                                   ),
                                 ],
@@ -719,7 +782,8 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                             padding: const EdgeInsets.symmetric(vertical: 24),
                             decoration: BoxDecoration(
                               border: Border(
-                                top: BorderSide(color: GameProvider.iosSystemGray5, width: 1),
+                                top: BorderSide(
+                                    color: _iosSystemGray5, width: 1),
                               ),
                             ),
                             child: Column(
@@ -733,7 +797,7 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                                   ),
                                 ),
                                 const SizedBox(height: 8),
-                                const Text('Создаем лучшие мобильные игры',
+                                const Text('Создаем лучшие проекты',
                                   style: TextStyle(
                                     fontSize: 12,
                                     color: Color(0xFFAEAEB2),
@@ -777,7 +841,7 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                             ),
                             child: Icon(
                               CupertinoIcons.chevron_up,
-                              color: GameProvider.iosSystemBlue,
+                              color: _iosSystemBlue,
                               size: 20,
                             ),
                           ),
@@ -793,30 +857,31 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
     );
   }
 
-  Widget _buildStudioHeader(BuildContext context, bool isMobile, bool isTablet, double horizontalPadding, GameProvider provider) {
+  Widget _buildStudioHeader(BuildContext context, bool isMobile, bool isTablet,
+      double horizontalPadding, ProjectProvider provider) {
+    final projects = provider.projects;
+    final totalProjects = projects.length;
+    final totalViews = projects.fold(0, (sum, project) => sum + project.views);
+
     return Stack(
       children: [
         // ОБЛОЖКА СТУДИИ
         Positioned.fill(
-          child: Image.asset(
-            'assets/images/obloga.png',
-            fit: BoxFit.cover,
-            errorBuilder: (context, error, stackTrace) {
-              return Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      GameProvider.iosSystemBlue.withOpacity(0.9),
-                      GameProvider.iosSystemBlue.withOpacity(0.7),
-                      CupertinoColors.systemBackground.resolveFrom(context).withOpacity(0.9),
-                      CupertinoColors.systemBackground.resolveFrom(context),
-                    ],
-                  ),
-                ),
-              );
-            },
+          child: Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  _iosSystemBlue.withOpacity(0.9),
+                  _iosSystemBlue.withOpacity(0.7),
+                  CupertinoColors.systemBackground
+                      .resolveFrom(context)
+                      .withOpacity(0.9),
+                  CupertinoColors.systemBackground.resolveFrom(context),
+                ],
+              ),
+            ),
           ),
         ),
 
@@ -874,9 +939,13 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                         ),
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(14),
-                          child: Image.asset(
-                            'assets/images/marincev.png',
-                            fit: BoxFit.cover,
+                          child: Container(
+                            color: Colors.white,
+                            child: const Icon(
+                              CupertinoIcons.folder_fill,
+                              color: Colors.blue,
+                              size: 40,
+                            ),
                           ),
                         ),
                       ),
@@ -897,7 +966,7 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                             ),
                           ),
                           const SizedBox(height: 4),
-                          Text('Создаем игры мечты',
+                          Text('Создаем проекты мечты',
                             style: TextStyle(
                               fontSize: isMobile ? 22 : 26,
                               fontWeight: FontWeight.w900,
@@ -908,7 +977,8 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                             overflow: TextOverflow.ellipsis,
                           ),
                           const SizedBox(height: 8),
-                          Text('${provider.studioStats.totalProjects} игр • ${provider.studioStats.totalDownloads} скачиваний',
+                          Text(
+                            '$totalProjects проектов • $totalViews просмотров',
                             style: TextStyle(
                               fontSize: isMobile ? 14 : 16,
                               color: Colors.white.withOpacity(0.9),
@@ -924,12 +994,12 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
 
                 const SizedBox(height: 20),
 
-                // Кнопка добавления новой игры
+                // Кнопка добавления нового проекта
                 SizedBox(
                   width: double.infinity,
                   height: 48,
                   child: CupertinoButton(
-                    onPressed: _addNewGame,
+                    onPressed: _addNewProject,
                     color: Colors.white.withOpacity(0.2),
                     borderRadius: BorderRadius.circular(12),
                     child: const Row(
@@ -939,7 +1009,7 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                         SizedBox(width: 8),
                         Flexible(
                           child: Text(
-                            'Добавить новую игру',
+                            'Добавить новый проект',
                             style: TextStyle(
                               fontSize: 16,
                               color: Colors.white,
@@ -975,7 +1045,7 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 12, color: GameProvider.iosSystemBlue),
+              Icon(icon, size: 12, color: _iosSystemBlue),
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
@@ -989,7 +1059,7 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                 ),
               ),
               const SizedBox(width: 4),
-              Icon(CupertinoIcons.xmark, size: 12, color: GameProvider.iosSystemGray3),
+              Icon(CupertinoIcons.xmark, size: 12, color: _iosSystemGray3),
             ],
           ),
         ),
@@ -997,11 +1067,12 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
     );
   }
 
-  Widget _buildGameCard(Game game, int index, bool isMobile, BuildContext context, GameProvider provider) {
+  Widget _buildProjectCard(Project project, int index, bool isMobile,
+      BuildContext context, ProjectProvider provider) {
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       child: CupertinoButton(
-        onPressed: () => _showGameDetails(context, game),
+        onPressed: () => _showProjectDetails(context, project),
         padding: EdgeInsets.zero,
         pressedOpacity: 0.85,
         borderRadius: BorderRadius.circular(16),
@@ -1025,29 +1096,35 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                 flex: 7,
                 child: Stack(
                   children: [
-                    // Изображение игры
+                    // Изображение проекта
                     Positioned.fill(
                       child: ClipRRect(
                         borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-                        child: Container(
+                        child: project.posterUrl != null &&
+                            project.posterUrl!.isNotEmpty
+                            ? Image.network(
+                          project.posterUrl!,
+                          fit: BoxFit.cover,
+                          errorBuilder: (context, error, stackTrace) {
+                            return Container(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: project.gradient,
+                                ),
+                              ),
+                            );
+                          },
+                        )
+                            : Container(
                           decoration: BoxDecoration(
                             gradient: LinearGradient(
                               begin: Alignment.topLeft,
                               end: Alignment.bottomRight,
-                              colors: game.gradient,
+                              colors: project.gradient,
                             ),
                           ),
-                          child: game.gameImage != null
-                              ? Image.asset(
-                            game.gameImage!,
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) {
-                              return Container(
-                                color: CupertinoColors.tertiarySystemBackground.resolveFrom(context),
-                              );
-                            },
-                          )
-                              : null,
                         ),
                       ),
                     ),
@@ -1067,71 +1144,56 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                       ),
                     ),
 
-                    // Бейдж "В моих играх"
-                    if (game.isInMyGames)
-                      Positioned(
-                        top: 12,
-                        left: 12,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: GameProvider.iosSystemGreen.withOpacity(0.9),
-                            borderRadius: BorderRadius.circular(8),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.2),
-                                blurRadius: 4,
-                                offset: const Offset(0, 2),
-                              ),
-                            ],
-                          ),
-                          child: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(CupertinoIcons.checkmark, size: 10, color: Colors.white),
-                              SizedBox(width: 4),
-                              Text('МОЯ',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white,
-                                  letterSpacing: 0.5,
-                                ),
-                              ),
-                            ],
+                    // Тип проекта
+                    Positioned(
+                      top: 12,
+                      left: 12,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.8),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          project.type?.name ?? 'Проект',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: _iosSystemBlue,
                           ),
                         ),
                       ),
+                    ),
 
-                    // Кнопка добавления/удаления
-                    if (!game.isInMyGames && provider.selectedSection != 0)
-                      Positioned(
-                        top: 12,
-                        right: 12,
-                        child: CupertinoButton(
-                          padding: EdgeInsets.zero,
-                          onPressed: () => provider.addToMyGames(game.id),
-                          child: Container(
-                            width: 30,
-                            height: 30,
-                            decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.9),
-                              borderRadius: BorderRadius.circular(15),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withOpacity(0.1),
-                                  blurRadius: 4,
-                                ),
-                              ],
+                    // Рейтинг
+                    Positioned(
+                      top: 12,
+                      right: 12,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.6),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(CupertinoIcons.star_fill, size: 12,
+                                color: Colors.amber),
+                            const SizedBox(width: 4),
+                            Text(
+                              project.averageRating.toStringAsFixed(1),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
                             ),
-                            child: Icon(
-                              CupertinoIcons.add,
-                              size: 16,
-                              color: GameProvider.iosSystemBlue,
-                            ),
-                          ),
+                          ],
                         ),
                       ),
+                    ),
                   ],
                 ),
               ),
@@ -1145,13 +1207,13 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      // Название и рейтинг
+                      // Название и статистика
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
                             child: Text(
-                              game.title,
+                              project.title,
                               style: TextStyle(
                                 fontSize: isMobile ? 14 : 15,
                                 fontWeight: FontWeight.w700,
@@ -1161,29 +1223,48 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                          Row(
+                          Column(
                             children: [
-                              Icon(CupertinoIcons.star_fill, size: 12, color: GameProvider.iosSystemOrange),
-                              const SizedBox(width: 4),
-                              Text(
-                                '${game.rating}',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: CupertinoColors.label.resolveFrom(context),
-                                ),
+                              Row(
+                                children: [
+                                  Icon(CupertinoIcons.eye, size: 12,
+                                      color: _iosSystemGray2),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    project.views.toString(),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: _iosSystemGray2,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Row(
+                                children: [
+                                  Icon(CupertinoIcons.heart, size: 12,
+                                      color: Colors.red),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    project.likes.toString(),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: _iosSystemGray2,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
                         ],
                       ),
 
-                      // Категория
+                      // Краткое описание
                       Text(
-                        game.category,
+                        project.shortDescription,
                         style: TextStyle(
                           fontSize: 11,
-                          color: GameProvider.iosSystemGray2,
+                          color: _iosSystemGray2,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -1194,7 +1275,8 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                         height: 28,
                         width: double.infinity,
                         child: CupertinoButton(
-                          onPressed: () => _showGameDetails(context, game),
+                          onPressed: () =>
+                              _showProjectDetails(context, project),
                           padding: const EdgeInsets.symmetric(horizontal: 12),
                           color: CupertinoColors.secondarySystemFill.resolveFrom(context),
                           borderRadius: BorderRadius.circular(8),
@@ -1218,35 +1300,62 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
       ),
     );
   }
+
+  // Цвета iOS системы
+  static const Color _iosSystemBlue = Color(0xFF007AFF);
+  static const Color _iosSystemGreen = Color(0xFF34C759);
+  static const Color _iosSystemRed = Color(0xFFFF3B30);
+  static const Color _iosSystemOrange = Color(0xFFFF9500);
+  static const Color _iosSystemPurple = Color(0xFF5856D6);
+  static const Color _iosSystemPink = Color(0xFFFF2D55);
+  static const Color _iosSystemYellow = Color(0xFFFFCC00);
+  static const Color _iosSystemTeal = Color(0xFF5AC8FA);
+  static const Color _iosSystemGray = Color(0xFF8E8E93);
+  static const Color _iosSystemGray2 = Color(0xFFAEAEB2);
+  static const Color _iosSystemGray3 = Color(0xFFC7C7CC);
+  static const Color _iosSystemGray4 = Color(0xFFD1D1D6);
+  static const Color _iosSystemGray5 = Color(0xFFE5E5EA);
+  static const Color _iosSystemGray6 = Color(0xFFF2F2F7);
+
+  Color _getCategoryColor(ProjectCategory category) {
+    switch (category.name.toLowerCase()) {
+      case 'игры':
+        return _iosSystemBlue;
+      case 'фильмы':
+        return _iosSystemPurple;
+      case 'музыка':
+        return _iosSystemPink;
+      case 'книги':
+        return _iosSystemOrange;
+      case 'приложения':
+        return _iosSystemGreen;
+      default:
+        return _iosSystemGray;
+    }
+  }
 }
 
-// Диалог добавления новой игры
-class AddGameDialog extends StatefulWidget {
-  final Function(String, String, String, File?) onAddGame;
+// Диалог добавления нового проекта
+class AddProjectDialog extends StatefulWidget {
+  final List<ProjectType> projectTypes;
+  final Function(String, String, int, File?) onAddProject;
 
-  const AddGameDialog({super.key, required this.onAddGame});
+  const AddProjectDialog({
+    super.key,
+    required this.projectTypes,
+    required this.onAddProject,
+  });
 
   @override
-  State<AddGameDialog> createState() => _AddGameDialogState();
+  State<AddProjectDialog> createState() => _AddProjectDialogState();
 }
 
-class _AddGameDialogState extends State<AddGameDialog> {
+class _AddProjectDialogState extends State<AddProjectDialog> {
   final TextEditingController _titleController = TextEditingController();
   final TextEditingController _descriptionController = TextEditingController();
-  String _selectedCategory = 'Все игры';
+  int? _selectedTypeId;
   File? _selectedCoverImage;
   final ImagePicker _picker = ImagePicker();
-
-  final List<String> _categories = [
-    'Все игры',
-    'Экшен',
-    'Стратегии',
-    'Головоломки',
-    'Казуальные',
-    'Гонки',
-    'RPG',
-    'Симуляторы',
-  ];
 
   Future<void> _pickCoverImage() async {
     final XFile? image = await _picker.pickImage(source: ImageSource.gallery);
@@ -1260,7 +1369,7 @@ class _AddGameDialogState extends State<AddGameDialog> {
   @override
   Widget build(BuildContext context) {
     return CupertinoAlertDialog(
-      title: const Text('Добавить новую игру'),
+      title: const Text('Добавить новый проект'),
       content: Material(
         color: Colors.transparent,
         child: SingleChildScrollView(
@@ -1311,10 +1420,10 @@ class _AddGameDialogState extends State<AddGameDialog> {
                 ),
               ),
               const SizedBox(height: 16),
-              // Название игры
+              // Название проекта
               CupertinoTextField(
                 controller: _titleController,
-                placeholder: 'Название игры',
+                placeholder: 'Название проекта',
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: CupertinoColors.tertiarySystemBackground.resolveFrom(context),
@@ -1326,7 +1435,7 @@ class _AddGameDialogState extends State<AddGameDialog> {
               // Описание
               CupertinoTextField(
                 controller: _descriptionController,
-                placeholder: 'Описание игры',
+                placeholder: 'Описание проекта',
                 maxLines: 3,
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
@@ -1336,7 +1445,7 @@ class _AddGameDialogState extends State<AddGameDialog> {
                 ),
               ),
               const SizedBox(height: 12),
-              // Выбор категории
+              // Выбор типа проекта
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 decoration: BoxDecoration(
@@ -1345,23 +1454,24 @@ class _AddGameDialogState extends State<AddGameDialog> {
                   border: Border.all(color: CupertinoColors.systemGrey4.resolveFrom(context)),
                 ),
                 child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    value: _selectedCategory,
+                  child: DropdownButton<int?>(
+                    value: _selectedTypeId,
                     isExpanded: true,
                     icon: Icon(CupertinoIcons.chevron_down,
                         color: CupertinoColors.systemGrey2.resolveFrom(context)),
-                    items: _categories.map((category) {
-                      return DropdownMenuItem<String>(
-                        value: category,
+                    hint: const Text('Выберите тип проекта'),
+                    items: widget.projectTypes.map((type) {
+                      return DropdownMenuItem<int?>(
+                        value: int.parse(type.id),
                         child: Text(
-                          category,
+                          type.name,
                           overflow: TextOverflow.ellipsis,
                         ),
                       );
                     }).toList(),
                     onChanged: (value) {
                       setState(() {
-                        _selectedCategory = value!;
+                        _selectedTypeId = value;
                       });
                     },
                   ),
@@ -1378,12 +1488,11 @@ class _AddGameDialogState extends State<AddGameDialog> {
         ),
         CupertinoDialogAction(
           onPressed: () {
-            if (_titleController.text.isNotEmpty &&
-                _descriptionController.text.isNotEmpty) {
-              widget.onAddGame(
+            if (_titleController.text.isNotEmpty && _selectedTypeId != null) {
+              widget.onAddProject(
                 _titleController.text,
                 _descriptionController.text,
-                _selectedCategory,
+                _selectedTypeId!,
                 _selectedCoverImage,
               );
             }
@@ -1395,18 +1504,18 @@ class _AddGameDialogState extends State<AddGameDialog> {
   }
 }
 
-class GameDetailsPage extends StatefulWidget {
-  final Game game;
-  final Function()? onAddToMyGames;
+class ProjectDetailsPage extends StatefulWidget {
+  final Project project;
+  final Function()? onAddToMyProjects;
 
-  const GameDetailsPage({super.key, required this.game, this.onAddToMyGames});
+  const ProjectDetailsPage(
+      {super.key, required this.project, this.onAddToMyProjects});
 
   @override
-  State<GameDetailsPage> createState() => _GameDetailsPageState();
+  State<ProjectDetailsPage> createState() => _ProjectDetailsPageState();
 }
 
-
-class _GameDetailsPageState extends State<GameDetailsPage> {
+class _ProjectDetailsPageState extends State<ProjectDetailsPage> {
   @override
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.of(context).size.width;
@@ -1418,25 +1527,10 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
         backgroundColor: CupertinoColors.secondarySystemBackground.resolveFrom(context),
         border: const Border(bottom: BorderSide(color: Color(0xFFC6C6C8), width: 0.3)),
         middle: Text(
-          widget.game.title,
+          widget.project.title,
           style: const TextStyle(fontWeight: FontWeight.w600),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-        ),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (!widget.game.isInMyGames && widget.onAddToMyGames != null)
-              CupertinoButton(
-                padding: EdgeInsets.zero,
-                onPressed: widget.onAddToMyGames,
-                child: Icon(
-                  CupertinoIcons.add_circled,
-                  size: 22,
-                  color: GameProvider.iosSystemGreen,
-                ),
-              ),
-          ],
         ),
       ),
       child: SafeArea(
@@ -1444,7 +1538,7 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
         child: CustomScrollView(
           physics: const BouncingScrollPhysics(),
           slivers: [
-            // 🏆 ШАПКА ИГРЫ
+            // 🏆 ШАПКА ПРОЕКТА
             SliverAppBar(
               expandedHeight: isMobile ? 350 : 400,
               floating: false,
@@ -1452,7 +1546,7 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
               backgroundColor: CupertinoColors.systemBackground.resolveFrom(context),
               flexibleSpace: FlexibleSpaceBar(
                 collapseMode: CollapseMode.pin,
-                background: _buildGameHeader(context, isMobile),
+                background: _buildProjectHeader(context, isMobile),
               ),
             ),
 
@@ -1463,56 +1557,28 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Кнопка добавления в "Мои игры"
-                    if (!widget.game.isInMyGames)
-                      SizedBox(
-                        width: double.infinity,
-                        height: 56,
-                        child: CupertinoButton(
-                          onPressed: widget.onAddToMyGames,
-                          color: GameProvider.iosSystemGreen,
-                          borderRadius: BorderRadius.circular(14),
-                          child: const Text(
-                            'ДОБАВИТЬ В МОИ ИГРЫ',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
+                    // Статистика
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: CupertinoColors.secondarySystemBackground
+                            .resolveFrom(context),
+                        borderRadius: BorderRadius.circular(12),
                       ),
-
-                    if (widget.game.isInMyGames)
-                      Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: GameProvider.iosSystemGreen.withOpacity(0.1),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: GameProvider.iosSystemGreen.withOpacity(0.3),
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              CupertinoIcons.checkmark_circle_fill,
-                              color: GameProvider.iosSystemGreen,
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(
-                                'Игра находится в вашей коллекции',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  color: GameProvider.iosSystemGreen,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceAround,
+                        children: [
+                          _buildStatItem(CupertinoIcons.eye, '${widget.project
+                              .views}', 'Просмотров'),
+                          _buildStatItem(CupertinoIcons.heart, '${widget.project
+                              .likes}', 'Лайков'),
+                          _buildStatItem(CupertinoIcons.star, widget.project
+                              .averageRating.toStringAsFixed(1), 'Рейтинг'),
+                          _buildStatItem(CupertinoIcons.person_2, '${widget
+                              .project.totalRatings}', 'Оценок'),
+                        ],
                       ),
+                    ),
 
                     const SizedBox(height: 24),
 
@@ -1526,51 +1592,38 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      widget.game.description,
+                      widget.project.fullDescription ??
+                          widget.project.shortDescription,
                       style: const TextStyle(
                         fontSize: 16,
                         height: 1.4,
                         color: CupertinoColors.secondaryLabel,
                       ),
                     ),
+
                     const SizedBox(height: 24),
 
-                    // Особенности
+                    // Информация о проекте
                     const Text(
-                      'Особенности',
+                      'Информация',
                       style: TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
                     const SizedBox(height: 12),
-                    Column(
-                      children: widget.game.features.map((feature) {
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 6),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Icon(
-                                CupertinoIcons.checkmark_circle_fill,
-                                color: GameProvider.iosSystemGreen,
-                                size: 18,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(
-                                  feature,
-                                  style: const TextStyle(
-                                    fontSize: 15,
-                                    height: 1.4,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }).toList(),
-                    ),
+// Вместо getters, используем локальные переменные
+                    _buildInfoRow('Разработчик',
+                        widget.project.developer ?? 'Не указано'),
+                    _buildInfoRow(
+                        'Платформа', widget.project.platform ?? 'Не указано'),
+                    _buildInfoRow(
+                        'Язык', widget.project.language ?? 'Не указано'),
+                    _buildInfoRow('Возрастной рейтинг',
+                        widget.project.ageRating ?? 'Не указано'),
+                    _buildInfoRow('Размер файла',
+                        widget.project.fileSize ?? 'Не указано'),
+
                   ],
                 ),
               ),
@@ -1581,25 +1634,35 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
     );
   }
 
-  Widget _buildGameHeader(BuildContext context, bool isMobile) {
+  Widget _buildProjectHeader(BuildContext context, bool isMobile) {
     return Stack(
       children: [
         // Фоновое изображение
         Positioned.fill(
-          child: Container(
+          child: widget.project.posterUrl!.isNotEmpty
+              ? Image.network(
+            widget.project.posterUrl!,
+            fit: BoxFit.cover,
+            errorBuilder: (context, error, stackTrace) {
+              return Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: widget.project.gradient,
+                  ),
+                ),
+              );
+            },
+          )
+              : Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: widget.game.gradient,
+                colors: widget.project.gradient,
               ),
             ),
-            child: widget.game.gameImage != null
-                ? Image.asset(
-              widget.game.gameImage!,
-              fit: BoxFit.cover,
-            )
-                : null,
           ),
         ),
 
@@ -1624,7 +1687,7 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
             mainAxisAlignment: MainAxisAlignment.end,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Категория
+              // Тип проекта
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
@@ -1632,7 +1695,7 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  widget.game.category.toUpperCase(),
+                  widget.project.type?.name.toUpperCase() ?? 'ПРОЕКТ',
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
@@ -1646,7 +1709,7 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
 
               // Название
               Text(
-                widget.game.title,
+                widget.project.title,
                 style: TextStyle(
                   fontSize: isMobile ? 28 : 36,
                   fontWeight: FontWeight.w900,
@@ -1659,56 +1722,15 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
 
               const SizedBox(height: 16),
 
-              // Статистика
-              Wrap(
-                spacing: 12,
-                runSpacing: 8,
-                children: [
-                  // Рейтинг
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.15),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          CupertinoIcons.star_fill,
-                          size: 16,
-                          color: Colors.white,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          '${widget.game.rating}',
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  // Загрузки
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.15),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      widget.game.downloads,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                ],
+              // Краткое описание
+              Text(
+                widget.project.shortDescription,
+                style: const TextStyle(
+                  fontSize: 16,
+                  color: Colors.white,
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
               ),
             ],
           ),
@@ -1716,4 +1738,61 @@ class _GameDetailsPageState extends State<GameDetailsPage> {
       ],
     );
   }
+
+  Widget _buildStatItem(IconData icon, String value, String label) {
+    return Column(
+      children: [
+        Icon(icon, size: 24, color: _iosSystemBlue),
+        const SizedBox(height: 8),
+        Text(
+          value,
+          style: const TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            color: CupertinoColors.secondaryLabel.resolveFrom(context),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildInfoRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 120,
+            child: Text(
+              '$label:',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: CupertinoColors.secondaryLabel.resolveFrom(context),
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(
+                fontSize: 14,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // Цвета iOS системы
+  static const Color _iosSystemBlue = Color(0xFF007AFF);
 }

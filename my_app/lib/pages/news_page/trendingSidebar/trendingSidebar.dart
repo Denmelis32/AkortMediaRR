@@ -2,6 +2,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/utils/screen_constants.dart';
+
 // Модель тренда
 class Trend {
   final String id;
@@ -35,7 +37,7 @@ class TrendingSidebar extends StatefulWidget {
     super.key,
     this.onShowMore,
     this.onTrendTap,
-    this.width = 320,
+    this.width = 320.0,
     this.showHeader = true,
   });
 
@@ -149,10 +151,25 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
 
   // ==================== ШАПКА ====================
   Widget _buildHeader() {
+    final isMobile = ScreenConstants.isMobile(context);
+    final isTablet = ScreenConstants.isTablet(context);
+    final isDesktop = ScreenConstants.isDesktop(context);
+
+    // Адаптивные размеры - ВСЕ значения double!
+    final headerMargin = EdgeInsets.all(isMobile ? 16.0 : 20.0);
+    final headerPadding = EdgeInsets.all(isMobile ? 16.0 : 20.0);
+    final titlePadding = EdgeInsets.symmetric(
+      horizontal: isMobile ? 16.0 : 20.0,
+      vertical: isMobile ? 10.0 : 12.0,
+    );
+    final titleFontSize = isMobile ? 20.0 : 22.0;
+    final iconSize = isMobile ? 20.0 : 22.0;
+    final borderRadius = BorderRadius.circular(isMobile ? 12.0 : 16.0);
+
     return Container(
-      margin: const EdgeInsets.all(16),
+      margin: headerMargin,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16), // Закругленные углы
+        borderRadius: borderRadius,
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
@@ -170,41 +187,34 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
         ),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: headerPadding,
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             // Заголовок с градиентом
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              padding: titlePadding,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(12), // Закругленные углы
+                borderRadius: BorderRadius.circular(isMobile ? 10.0 : 12.0),
                 gradient: LinearGradient(
                   colors: [
                     CupertinoColors.systemBlue,
                     CupertinoColors.systemPurple,
                   ],
                 ),
-                boxShadow: [
-                  BoxShadow(
-                    color: CupertinoColors.systemBlue.withOpacity(0.3),
-                    blurRadius: 10,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
               ),
               child: Row(
                 children: [
                   Icon(
                     CupertinoIcons.chart_bar_alt_fill,
                     color: CupertinoColors.white,
-                    size: 20,
+                    size: iconSize,
                   ),
-                  const SizedBox(width: 10),
+                  SizedBox(width: isMobile ? 10.0 : 12.0),
                   Text(
                     'Тренды',
-                    style: const TextStyle(
-                      fontSize: 20,
+                    style: TextStyle(
+                      fontSize: titleFontSize,
                       fontWeight: FontWeight.w800,
                       color: CupertinoColors.white,
                       letterSpacing: -0.5,
@@ -221,34 +231,27 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
                 _loadTrends();
               },
               padding: EdgeInsets.zero,
-              minSize: 0,
+              minSize: 0.0,
               child: Container(
-                width: 40,
-                height: 40,
+                width: isMobile ? 40.0 : 44.0,
+                height: isMobile ? 40.0 : 44.0,
                 decoration: BoxDecoration(
                   color: CupertinoDynamicColor.resolve(
                     CupertinoColors.secondarySystemGroupedBackground,
                     context,
                   ),
-                  borderRadius: BorderRadius.circular(12), // Закругленные углы
+                  borderRadius: BorderRadius.circular(isMobile ? 10.0 : 12.0),
                   border: Border.all(
                     color: CupertinoDynamicColor.resolve(
                       CupertinoColors.systemFill,
                       context,
                     ).withOpacity(0.3),
-                    width: 1,
+                    width: 1.0,
                   ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: CupertinoColors.black.withOpacity(0.05),
-                      blurRadius: 4,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
                 ),
                 child: Icon(
                   CupertinoIcons.arrow_clockwise,
-                  size: 18,
+                  size: isMobile ? 18.0 : 20.0,
                   color: CupertinoDynamicColor.resolve(
                     CupertinoColors.systemBlue,
                     context,
@@ -264,17 +267,37 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
 
   // ==================== КАРТОЧКА ТРЕНДА ====================
   Widget _buildTrendCard(Trend trend, int index, BuildContext context) {
-    final bgColor = CupertinoDynamicColor.resolve(
-      CupertinoColors.secondarySystemGroupedBackground,
-      context,
+    final isMobile = ScreenConstants.isMobile(context);
+    final isTablet = ScreenConstants.isTablet(context);
+    final isDesktop = ScreenConstants.isDesktop(context);
+
+    // Адаптивные размеры - ВСЕ значения double!
+    final cardMargin = EdgeInsets.only(
+      left: isMobile ? 16.0 : 20.0,
+      right: isMobile ? 16.0 : 20.0,
+      bottom: index == _trends.length - 1 ? (isMobile ? 16.0 : 20.0) : (isMobile
+          ? 8.0
+          : 12.0),
     );
 
+    final cardPadding = EdgeInsets.all(isMobile ? 16.0 : 20.0);
+    final borderRadius = BorderRadius.circular(isMobile ? 12.0 : 16.0);
+
+    // Размеры элементов - ВСЕ значения double!
+    final numberSize = isMobile ? 36.0 : isTablet ? 40.0 : 44.0;
+    final numberFontSize = isMobile ? 16.0 : isTablet ? 17.0 : 18.0;
+
+    final categoryFontSize = isMobile ? 12.0 : isTablet ? 13.0 : 14.0;
+    final titleFontSize = isMobile ? 15.0 : isTablet ? 16.0 : 17.0;
+
+    final tagFontSize = isMobile ? 13.0 : isTablet ? 14.0 : 15.0;
+    final countFontSize = isMobile ? 14.0 : isTablet ? 15.0 : 16.0;
+
+    final iconSize = isMobile ? 13.0 : isTablet ? 14.0 : 15.0;
+    final smallIconSize = isMobile ? 12.0 : 13.0;
+
     return Container(
-      margin: EdgeInsets.only(
-        left: 16,
-        right: 16,
-        bottom: index == _trends.length - 1 ? 16 : 8,
-      ),
+      margin: cardMargin,
       child: CupertinoButton(
         onPressed: () {
           HapticFeedback.selectionClick();
@@ -282,18 +305,21 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
         },
         padding: EdgeInsets.zero,
         pressedOpacity: 0.7,
-        borderRadius: BorderRadius.circular(16), // Закругленные углы
+        borderRadius: borderRadius,
         child: Container(
           width: double.infinity,
-          padding: const EdgeInsets.all(16),
+          padding: cardPadding,
           decoration: BoxDecoration(
-            color: bgColor,
-            borderRadius: BorderRadius.circular(16), // Закругленные углы
+            color: CupertinoDynamicColor.resolve(
+              CupertinoColors.secondarySystemGroupedBackground,
+              context,
+            ),
+            borderRadius: borderRadius,
             boxShadow: [
               BoxShadow(
                 color: CupertinoColors.black.withOpacity(0.03),
-                blurRadius: 10,
-                offset: const Offset(0, 2),
+                blurRadius: isDesktop ? 12.0 : isTablet ? 10.0 : 8.0,
+                offset: const Offset(0.0, 2.0),
               ),
             ],
             border: Border.all(
@@ -301,7 +327,7 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
                 CupertinoColors.systemFill,
                 context,
               ).withOpacity(0.1),
-              width: 1,
+              width: 1.0,
             ),
           ),
           child: Column(
@@ -313,10 +339,11 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
                 children: [
                   // Номер с градиентом
                   Container(
-                    width: 36,
-                    height: 36,
+                    width: numberSize,
+                    height: numberSize,
                     decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(10), // Закругленные углы
+                      borderRadius: BorderRadius.circular(
+                          isMobile ? 8.0 : 10.0),
                       gradient: LinearGradient(
                         colors: [
                           trend.categoryColor ?? CupertinoColors.systemBlue,
@@ -324,27 +351,20 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
                               CupertinoColors.systemBlue.withOpacity(0.8),
                         ],
                       ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: (trend.categoryColor ?? CupertinoColors.systemBlue)
-                              .withOpacity(0.3),
-                          blurRadius: 6,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
                     ),
                     child: Center(
                       child: Text(
                         '${index + 1}',
-                        style: const TextStyle(
-                          fontSize: 16,
+                        style: TextStyle(
+                          fontSize: numberFontSize,
                           fontWeight: FontWeight.w800,
                           color: CupertinoColors.white,
                         ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 14),
+
+                  SizedBox(width: isMobile ? 12.0 : 16.0),
 
                   Expanded(
                     child: Column(
@@ -353,54 +373,61 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
                         // Категория
                         Row(
                           children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(8), // Закругленные углы
-                                color: (trend.categoryColor ??
-                                    CupertinoColors.systemBlue)
-                                    .withOpacity(0.1),
-                              ),
-                              child: Text(
-                                trend.category,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color:
-                                  trend.categoryColor ?? CupertinoColors.systemBlue,
+                            Flexible(
+                              child: Container(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: isMobile ? 10.0 : 12.0,
+                                  vertical: isMobile ? 5.0 : 6.0,
+                                ),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(
+                                      isMobile ? 6.0 : 8.0),
+                                  color: (trend.categoryColor ??
+                                      CupertinoColors.systemBlue)
+                                      .withOpacity(0.1),
+                                ),
+                                child: Text(
+                                  trend.category,
+                                  style: TextStyle(
+                                    fontSize: categoryFontSize,
+                                    fontWeight: FontWeight.w700,
+                                    color: trend.categoryColor ??
+                                        CupertinoColors.systemBlue,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ),
                             ),
-                            if (trend.isPromoted) ...[
-                              const SizedBox(width: 10),
+
+                            if (trend.isPromoted && !isMobile) ...[
+                              SizedBox(width: isMobile ? 8.0 : 12.0),
                               Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 4,
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: isMobile ? 8.0 : 10.0,
+                                  vertical: isMobile ? 4.0 : 5.0,
                                 ),
                                 decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(6), // Закругленные углы
+                                  borderRadius: BorderRadius.circular(
+                                      isMobile ? 6.0 : 8.0),
                                   color: CupertinoColors.systemOrange.withOpacity(0.1),
                                   border: Border.all(
                                     color: CupertinoColors.systemOrange.withOpacity(0.2),
-                                    width: 1,
+                                    width: 1.0,
                                   ),
                                 ),
                                 child: Row(
                                   children: [
                                     Icon(
                                       CupertinoIcons.flame_fill,
-                                      size: 12,
+                                      size: smallIconSize,
                                       color: CupertinoColors.systemOrange,
                                     ),
-                                    const SizedBox(width: 4),
+                                    SizedBox(width: isMobile ? 4.0 : 6.0),
                                     Text(
                                       'ТРЕНД',
                                       style: TextStyle(
-                                        fontSize: 10,
+                                        fontSize: isMobile ? 10.0 : 11.0,
                                         fontWeight: FontWeight.w800,
                                         color: CupertinoColors.systemOrange,
                                         letterSpacing: 0.3,
@@ -412,13 +439,13 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
                             ],
                           ],
                         ),
-                        const SizedBox(height: 12),
+                        SizedBox(height: isMobile ? 12.0 : 14.0),
 
                         // Заголовок
                         Text(
                           trend.title,
                           style: TextStyle(
-                            fontSize: 15,
+                            fontSize: titleFontSize,
                             fontWeight: FontWeight.w600,
                             color: CupertinoDynamicColor.resolve(
                               CupertinoColors.label,
@@ -435,120 +462,146 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
                 ],
               ),
 
-              const SizedBox(height: 16),
+              SizedBox(height: isMobile ? 16.0 : 18.0),
 
-              // Статистика
-              Row(
+              // Статистика - ИСПРАВЛЕННАЯ СЕКЦИЯ С ПЕРЕПОЛНЕНИЕМ
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Хештег
-                  if (trend.tag != null)
+                  // Хештег (если есть)
+                  if (trend.tag != null) ...[
                     Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(10), // Закругленные углы
-                        color: (trend.categoryColor ?? CupertinoColors.systemBlue)
-                            .withOpacity(0.05),
-                        border: Border.all(
-                          color: (trend.categoryColor ?? CupertinoColors.systemBlue)
-                              .withOpacity(0.1),
-                          width: 1,
+                      margin: const EdgeInsets.only(bottom: 12.0),
+                      child: Container(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isMobile ? 12.0 : 14.0,
+                          vertical: isMobile ? 6.0 : 8.0,
                         ),
-                      ),
-                      child: Text(
-                        '#${trend.tag!}',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: trend.categoryColor ?? CupertinoColors.systemBlue,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(
+                              isMobile ? 10.0 : 12.0),
+                          color: (trend.categoryColor ??
+                              CupertinoColors.systemBlue)
+                              .withOpacity(0.05),
+                          border: Border.all(
+                            color: (trend.categoryColor ??
+                                CupertinoColors.systemBlue)
+                                .withOpacity(0.1),
+                            width: 1.0,
+                          ),
+                        ),
+                        child: Text(
+                          '#${trend.tag!}',
+                          style: TextStyle(
+                            fontSize: tagFontSize,
+                            fontWeight: FontWeight.w600,
+                            color: trend.categoryColor ??
+                                CupertinoColors.systemBlue,
+                          ),
                         ),
                       ),
                     ),
+                  ],
 
-                  const Spacer(),
-
-                  // Количество постов
+                  // Количество постов и рост в одной строке
                   Row(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.all(5),
-                        decoration: BoxDecoration(
-                          color: CupertinoDynamicColor.resolve(
-                            CupertinoColors.tertiarySystemGroupedBackground,
-                            context,
-                          ),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          CupertinoIcons.chart_bar_fill,
-                          size: 13,
-                          color: CupertinoDynamicColor.resolve(
-                            CupertinoColors.secondaryLabel,
-                            context,
-                          ),
+                      // Количество постов
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: EdgeInsets.all(isMobile ? 5.0 : 6.0),
+                              decoration: BoxDecoration(
+                                color: CupertinoDynamicColor.resolve(
+                                  CupertinoColors
+                                      .tertiarySystemGroupedBackground,
+                                  context,
+                                ),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                CupertinoIcons.chart_bar_fill,
+                                size: iconSize,
+                                color: CupertinoDynamicColor.resolve(
+                                  CupertinoColors.secondaryLabel,
+                                  context,
+                                ),
+                              ),
+                            ),
+                            SizedBox(width: isMobile ? 8.0 : 10.0),
+                            Expanded(
+                              child: Text(
+                                _formatCount(trend.postCount),
+                                style: TextStyle(
+                                  fontSize: countFontSize,
+                                  fontWeight: FontWeight.w700,
+                                  color: CupertinoDynamicColor.resolve(
+                                    CupertinoColors.label,
+                                    context,
+                                  ),
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      Text(
-                        _formatCount(trend.postCount),
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: CupertinoDynamicColor.resolve(
-                            CupertinoColors.label,
-                            context,
+
+                      SizedBox(width: isMobile ? 12.0 : 16.0),
+
+                      // Рост
+                      Container(
+                        constraints: BoxConstraints(
+                          maxWidth: isMobile ? 100.0 : 120.0,
+                        ),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isMobile ? 10.0 : 12.0,
+                          vertical: isMobile ? 6.0 : 8.0,
+                        ),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(
+                              isMobile ? 10.0 : 12.0),
+                          color: trend.growthRate >= 0.0
+                              ? CupertinoColors.systemGreen.withOpacity(0.1)
+                              : CupertinoColors.systemRed.withOpacity(0.1),
+                          border: Border.all(
+                            color: trend.growthRate >= 0.0
+                                ? CupertinoColors.systemGreen.withOpacity(0.2)
+                                : CupertinoColors.systemRed.withOpacity(0.2),
+                            width: 1.0,
                           ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              trend.growthRate >= 0.0
+                                  ? CupertinoIcons.arrow_up_right
+                                  : CupertinoIcons.arrow_down_right,
+                              size: smallIconSize,
+                              color: trend.growthRate >= 0.0
+                                  ? CupertinoColors.systemGreen
+                                  : CupertinoColors.systemRed,
+                            ),
+                            SizedBox(width: isMobile ? 4.0 : 6.0),
+                            Flexible(
+                              child: Text(
+                                '${trend.growthRate.toStringAsFixed(1)}%',
+                                style: TextStyle(
+                                  fontSize: countFontSize,
+                                  fontWeight: FontWeight.w700,
+                                  color: trend.growthRate >= 0.0
+                                      ? CupertinoColors.systemGreen
+                                      : CupertinoColors.systemRed,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
-                  ),
-
-                  const SizedBox(width: 14),
-
-                  // Рост
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(10), // Закругленные углы
-                      color: trend.growthRate >= 0
-                          ? CupertinoColors.systemGreen.withOpacity(0.1)
-                          : CupertinoColors.systemRed.withOpacity(0.1),
-                      border: Border.all(
-                        color: trend.growthRate >= 0
-                            ? CupertinoColors.systemGreen.withOpacity(0.2)
-                            : CupertinoColors.systemRed.withOpacity(0.2),
-                        width: 1,
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          trend.growthRate >= 0
-                              ? CupertinoIcons.arrow_up_right
-                              : CupertinoIcons.arrow_down_right,
-                          size: 12,
-                          color: trend.growthRate >= 0
-                              ? CupertinoColors.systemGreen
-                              : CupertinoColors.systemRed,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          '${trend.growthRate.toStringAsFixed(1)}%',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: trend.growthRate >= 0
-                                ? CupertinoColors.systemGreen
-                                : CupertinoColors.systemRed,
-                          ),
-                        ),
-                      ],
-                    ),
                   ),
                 ],
               ),
@@ -561,16 +614,18 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
 
   // ==================== ИНДИКАТОР ЗАГРУЗКИ ====================
   Widget _buildSkeletonLoader() {
+    final isMobile = ScreenConstants.isMobile(context);
+
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: EdgeInsets.symmetric(horizontal: isMobile ? 16.0 : 20.0),
       child: Column(
         children: List.generate(
           3,
               (index) => Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.all(16),
+                margin: EdgeInsets.only(bottom: isMobile ? 8.0 : 12.0),
+                padding: EdgeInsets.all(isMobile ? 16.0 : 20.0),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16), // Закругленные углы
+              borderRadius: BorderRadius.circular(isMobile ? 12.0 : 16.0),
               color: CupertinoDynamicColor.resolve(
                 CupertinoColors.secondarySystemGroupedBackground,
                 context,
@@ -582,54 +637,56 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
                 Row(
                   children: [
                     Container(
-                      width: 36,
-                      height: 36,
+                      width: isMobile ? 36.0 : 40.0,
+                      height: isMobile ? 36.0 : 40.0,
                       decoration: BoxDecoration(
                         color: CupertinoDynamicColor.resolve(
                           CupertinoColors.tertiarySystemGroupedBackground,
                           context,
                         ),
-                        borderRadius: BorderRadius.circular(10), // Закругленные углы
+                        borderRadius: BorderRadius.circular(
+                            isMobile ? 8.0 : 10.0),
                       ),
                     ),
-                    const SizedBox(width: 14),
+                    SizedBox(width: isMobile ? 12.0 : 16.0),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Container(
-                            width: 80,
-                            height: 24,
+                            width: isMobile ? 80.0 : 100.0,
+                            height: isMobile ? 24.0 : 28.0,
                             decoration: BoxDecoration(
                               color: CupertinoDynamicColor.resolve(
                                 CupertinoColors.tertiarySystemGroupedBackground,
                                 context,
                               ),
-                              borderRadius: BorderRadius.circular(8), // Закругленные углы
+                              borderRadius: BorderRadius.circular(
+                                  isMobile ? 8.0 : 10.0),
                             ),
                           ),
-                          const SizedBox(height: 12),
+                          SizedBox(height: isMobile ? 12.0 : 14.0),
                           Container(
                             width: double.infinity,
-                            height: 16,
+                            height: isMobile ? 16.0 : 18.0,
                             decoration: BoxDecoration(
                               color: CupertinoDynamicColor.resolve(
                                 CupertinoColors.tertiarySystemGroupedBackground,
                                 context,
                               ),
-                              borderRadius: BorderRadius.circular(4),
+                              borderRadius: BorderRadius.circular(4.0),
                             ),
                           ),
-                          const SizedBox(height: 8),
+                          SizedBox(height: isMobile ? 8.0 : 10.0),
                           Container(
-                            width: 200,
-                            height: 16,
+                            width: isMobile ? 200.0 : 220.0,
+                            height: isMobile ? 16.0 : 18.0,
                             decoration: BoxDecoration(
                               color: CupertinoDynamicColor.resolve(
                                 CupertinoColors.tertiarySystemGroupedBackground,
                                 context,
                               ),
-                              borderRadius: BorderRadius.circular(4),
+                              borderRadius: BorderRadius.circular(4.0),
                             ),
                           ),
                         ],
@@ -647,17 +704,29 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
 
   // ==================== ПУСТОЕ СОСТОЯНИЕ ====================
   Widget _buildEmptyState() {
+    final isMobile = ScreenConstants.isMobile(context);
+    final isTablet = ScreenConstants.isTablet(context);
+
+    // Адаптивные размеры - ВСЕ значения double!
+    final padding = EdgeInsets.all(isMobile ? 32.0 : 40.0);
+    final iconSize = isMobile ? 80.0 : 100.0;
+    final iconFontSize = isMobile ? 36.0 : 44.0;
+    final titleFontSize = isMobile ? 20.0 : 24.0;
+    final messageFontSize = isMobile ? 15.0 : 16.0;
+    final buttonFontSize = isMobile ? 16.0 : 17.0;
+    final borderRadius = BorderRadius.circular(isMobile ? 14.0 : 16.0);
+
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(32),
+        padding: padding,
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Container(
-              width: 80,
-              height: 80,
+              width: iconSize,
+              height: iconSize,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(20), // Закругленные углы
+                borderRadius: BorderRadius.circular(isMobile ? 20.0 : 24.0),
                 gradient: LinearGradient(
                   colors: [
                     CupertinoColors.systemBlue.withOpacity(0.1),
@@ -667,18 +736,18 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
               ),
               child: Icon(
                 CupertinoIcons.chart_bar_square,
-                size: 36,
+                size: iconFontSize,
                 color: CupertinoDynamicColor.resolve(
                   CupertinoColors.systemBlue,
                   context,
                 ),
               ),
             ),
-            const SizedBox(height: 24),
+            SizedBox(height: isMobile ? 24.0 : 28.0),
             Text(
               'Нет трендов',
               style: TextStyle(
-                fontSize: 20,
+                fontSize: titleFontSize,
                 fontWeight: FontWeight.w800,
                 color: CupertinoDynamicColor.resolve(
                   CupertinoColors.label,
@@ -686,11 +755,11 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
                 ),
               ),
             ),
-            const SizedBox(height: 12),
+            SizedBox(height: isMobile ? 12.0 : 16.0),
             Text(
               'Обновите, чтобы увидеть популярные темы',
               style: TextStyle(
-                fontSize: 15,
+                fontSize: messageFontSize,
                 color: CupertinoDynamicColor.resolve(
                   CupertinoColors.secondaryLabel,
                   context,
@@ -698,16 +767,19 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
               ),
               textAlign: TextAlign.center,
             ),
-            const SizedBox(height: 28),
+            SizedBox(height: isMobile ? 28.0 : 32.0),
             CupertinoButton(
               onPressed: _loadTrends,
-              borderRadius: BorderRadius.circular(14), // Закругленные углы
+              borderRadius: borderRadius,
               color: CupertinoColors.systemBlue,
-              padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 14),
-              child: const Text(
+              padding: EdgeInsets.symmetric(
+                horizontal: isMobile ? 32.0 : 40.0,
+                vertical: isMobile ? 14.0 : 16.0,
+              ),
+              child: Text(
                 'Обновить',
                 style: TextStyle(
-                  fontSize: 16,
+                  fontSize: buttonFontSize,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -720,15 +792,26 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
 
   // ==================== КНОПКА "ПОКАЗАТЬ ВСЕ" ====================
   Widget _buildShowMoreButton() {
+    final isMobile = ScreenConstants.isMobile(context);
+    final isTablet = ScreenConstants.isTablet(context);
+
+    // Адаптивные размеры - ВСЕ значения double!
+    final padding = EdgeInsets.all(isMobile ? 16.0 : 20.0);
+    final borderRadius = BorderRadius.circular(isMobile ? 14.0 : 16.0);
+    final buttonPadding = EdgeInsets.symmetric(
+        vertical: isMobile ? 16.0 : 18.0);
+    final fontSize = isMobile ? 16.0 : 17.0;
+    final iconSize = isMobile ? 18.0 : 20.0;
+
     return Padding(
-      padding: const EdgeInsets.all(16),
+      padding: padding,
       child: CupertinoButton(
         onPressed: () {
           HapticFeedback.selectionClick();
           widget.onShowMore?.call();
         },
-        borderRadius: BorderRadius.circular(14), // Закругленные углы
-        padding: const EdgeInsets.symmetric(vertical: 16),
+        borderRadius: borderRadius,
+        padding: buttonPadding,
         color: CupertinoDynamicColor.resolve(
           CupertinoColors.secondarySystemGroupedBackground,
           context,
@@ -739,7 +822,7 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
             Text(
               'Показать все тренды',
               style: TextStyle(
-                fontSize: 16,
+                fontSize: fontSize,
                 fontWeight: FontWeight.w600,
                 color: CupertinoDynamicColor.resolve(
                   CupertinoColors.systemBlue,
@@ -747,10 +830,10 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
                 ),
               ),
             ),
-            const SizedBox(width: 8),
+            SizedBox(width: isMobile ? 8.0 : 10.0),
             Icon(
               CupertinoIcons.chevron_right,
-              size: 18,
+              size: iconSize,
               color: CupertinoDynamicColor.resolve(
                 CupertinoColors.systemBlue,
                 context,
@@ -764,13 +847,38 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
 
   @override
   Widget build(BuildContext context) {
+    final isMobile = ScreenConstants.isMobile(context);
+    final isTablet = ScreenConstants.isTablet(context);
+    final isDesktop = ScreenConstants.isDesktop(context);
+
+    // Адаптивная ширина
+    double actualWidth;
+    if (isMobile) {
+      actualWidth = double.infinity;
+    } else if (isTablet) {
+      actualWidth = widget.width ?? 320.0;
+    } else {
+      actualWidth = ScreenConstants.rightSidebarWidth;
+    }
+
     return Container(
-      width: widget.width,
+      width: actualWidth,
       decoration: BoxDecoration(
         color: CupertinoDynamicColor.resolve(
           CupertinoColors.systemGroupedBackground,
           context,
         ),
+        border: isDesktop
+            ? Border(
+          left: BorderSide(
+            color: CupertinoDynamicColor.resolve(
+              CupertinoColors.systemFill,
+              context,
+            ),
+            width: 0.5,
+          ),
+        )
+            : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -787,7 +895,7 @@ class _TrendingSidebarState extends State<TrendingSidebar> {
                 : ListView.builder(
               controller: _scrollController,
               physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.only(top: 8),
+              padding: EdgeInsets.only(top: isMobile ? 8.0 : 12.0),
               itemCount: _trends.length,
               itemBuilder: (context, index) {
                 return _buildTrendCard(_trends[index], index, context);

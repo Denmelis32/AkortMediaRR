@@ -1,11 +1,11 @@
+// lib/providers/chat_providers/chat_provider.dart
 import 'dart:async';
 import 'package:flutter/foundation.dart';
-import 'package:my_app/core/models/chat.dart';
-import 'package:my_app/core/models/message.dart';
 import '../../services/chat_service.dart';
+import '../../core/models/chat.dart';
+import '../../core/models/message.dart';
 
 class ChatProvider with ChangeNotifier {
-  // Используем Singleton экземпляр ChatService
   final ChatService _chatService = ChatService();
 
   List<Chat> _chats = [];
@@ -81,7 +81,6 @@ class ChatProvider with ChangeNotifier {
 
     try {
       await _chatService.getChats();
-      // Обновление происходит через stream
     } catch (e) {
       _errorMessage = 'Ошибка загрузки чатов: $e';
       notifyListeners();
@@ -101,9 +100,6 @@ class ChatProvider with ChangeNotifier {
     _errorMessage = null;
 
     try {
-      print('📤 Creating chat via ChatApi...');
-      print('📤 Type: $type, Name: $name');
-
       final chat = await _chatService.createChat(
         type: type,
         name: name ?? 'Новый чат',
@@ -112,31 +108,18 @@ class ChatProvider with ChangeNotifier {
       );
 
       if (chat != null) {
-        print('✅ Chat created successfully via ChatService');
-        print('✅ Chat ID from service: ${chat.id}');
-        print('✅ Chat type: ${chat.type}');
-        print('✅ Chat name: ${chat.name}');
-
         _selectedChat = chat;
-
-        // Подписываемся на сообщения нового чата
         subscribeToMessages(chat.id);
-
-        // Немедленно загружаем чаты для обновления списка
         await loadChats();
-
         notifyListeners();
-
         return chat;
       } else {
-        _errorMessage = 'Не удалось создать чат: сервер вернул null';
-        print('❌ Chat creation failed: $_errorMessage');
+        _errorMessage = 'Не удалось создать чат';
         notifyListeners();
         return null;
       }
     } catch (e) {
       _errorMessage = 'Ошибка создания чата: $e';
-      print('❌ Chat creation error: $_errorMessage');
       notifyListeners();
       return null;
     } finally {
@@ -146,25 +129,12 @@ class ChatProvider with ChangeNotifier {
 
   // Выбрать чат
   void selectChat(Chat chat) {
-    print('🎯 Selecting chat: ${chat.name} (ID: ${chat.id})');
     _selectedChat = chat;
-
-    // Подписываемся на сообщения выбранного чата
     subscribeToMessages(chat.id);
 
     // Загружаем сообщения если их нет
     if (!_messages.containsKey(chat.id)) {
       _loadChatMessages(chat.id);
-    }
-
-    // Отмечаем все сообщения как прочитанные
-    final unreadMessages = getMessages(chat.id)
-        .where((m) => !m.isMine && !m.isRead)
-        .map((m) => m.id)
-        .toList();
-
-    if (unreadMessages.isNotEmpty) {
-      markAsRead(chat.id, unreadMessages);
     }
 
     notifyListeners();
@@ -173,10 +143,8 @@ class ChatProvider with ChangeNotifier {
   // Загрузить сообщения чата
   Future<void> _loadChatMessages(String chatId) async {
     try {
-      print('📤 Loading messages for chat: $chatId');
       final messages = await _chatService.getMessages(chatId: chatId);
       _messages[chatId] = messages;
-      print('✅ Messages loaded: ${messages.length}');
       notifyListeners();
     } catch (e) {
       print('❌ Ошибка загрузки сообщений чата $chatId: $e');
@@ -191,16 +159,9 @@ class ChatProvider with ChangeNotifier {
     String? fileUrl,
     String? fileName,
     int? fileSize,
-    String? fileMimeType,
-    String? thumbnailUrl,
-    int? imageWidth,
-    int? imageHeight,
     String? replyTo,
   }) async {
     try {
-      print('📤 Sending message to chat: $chatId');
-      print('📤 Content: $content');
-
       final message = await _chatService.sendMessage(
         chatId: chatId,
         content: content,
@@ -208,27 +169,12 @@ class ChatProvider with ChangeNotifier {
         fileUrl: fileUrl,
         fileName: fileName,
         fileSize: fileSize,
-        fileMimeType: fileMimeType,
-        thumbnailUrl: thumbnailUrl,
-        imageWidth: imageWidth,
-        imageHeight: imageHeight,
         replyTo: replyTo,
       );
 
-      if (message != null) {
-        print('✅ Message sent successfully: ${message.id}');
-        // Обновление происходит через stream
-        return message;
-      } else {
-        _errorMessage = 'Не удалось отправить сообщение';
-        print('❌ Send message failed: $_errorMessage');
-        notifyListeners();
-      }
-
-      return null;
+      return message;
     } catch (e) {
       _errorMessage = 'Ошибка отправки сообщения: $e';
-      print('❌ Send message error: $_errorMessage');
       notifyListeners();
       return null;
     }
@@ -276,32 +222,9 @@ class ChatProvider with ChangeNotifier {
     });
   }
 
-  // Отметить сообщения как прочитанные
-  Future<void> markAsRead(String chatId, List<String> messageIds) async {
-    try {
-      print('📤 Marking messages as read in chat: $chatId');
-      await _chatService.markAsRead(
-        chatId: chatId,
-        messageIds: messageIds,
-      );
-
-      // Обновляем unread count в локальном чате
-      final index = _chats.indexWhere((c) => c.id == chatId);
-      if (index != -1 && _chats[index].unreadCount > 0) {
-        final updatedChat = _chats[index].copyWith(unreadCount: 0);
-        _chats[index] = updatedChat;
-        _filterChats();
-        notifyListeners();
-      }
-    } catch (e) {
-      print('❌ Ошибка отметки как прочитано: $e');
-    }
-  }
-
-  // Получить информацию о чате с сервера
+  // Получить информацию о чате
   Future<Chat?> getChatInfo(String chatId) async {
     try {
-      print('📤 Getting chat info for: $chatId');
       return await _chatService.getChatInfo(chatId);
     } catch (e) {
       print('❌ Ошибка получения информации о чате: $e');
@@ -309,34 +232,22 @@ class ChatProvider with ChangeNotifier {
     }
   }
 
-  // Обновить чат
-  Future<bool> updateChat(Chat chat) async {
+  // Присоединиться к чату
+  Future<bool> joinChat(String chatId) async {
     try {
-      print('📤 Updating chat: ${chat.id}');
-      final success = await _chatService.updateChat(chat);
-      if (success) {
-        // Обновляем в локальном списке
-        final index = _chats.indexWhere((c) => c.id == chat.id);
-        if (index != -1) {
-          _chats[index] = chat;
-          _filterChats();
-          notifyListeners();
-        }
-        return true;
-      }
-      return false;
+      return await _chatService.joinChat(chatId);
     } catch (e) {
-      _errorMessage = 'Ошибка обновления чата: $e';
+      _errorMessage = 'Ошибка присоединения к чату: $e';
       notifyListeners();
       return false;
     }
   }
 
-  // Удалить чат
-  Future<bool> deleteChat(String chatId) async {
+  // Выйти из чата
+  Future<bool> leaveChat(String chatId) async {
     try {
-      print('📤 Deleting chat: $chatId');
-      final success = await _chatService.deleteChat(chatId);
+      final success = await _chatService.leaveChat(chatId);
+
       if (success) {
         // Удаляем из локального списка
         _chats.removeWhere((chat) => chat.id == chatId);
@@ -354,33 +265,31 @@ class ChatProvider with ChangeNotifier {
         }
 
         notifyListeners();
-        return true;
       }
-      return false;
+
+      return success;
     } catch (e) {
-      _errorMessage = 'Ошибка удаления чата: $e';
+      _errorMessage = 'Ошибка выхода из чата: $e';
       notifyListeners();
       return false;
     }
   }
 
-  // Обновить сообщение (например, при редактировании)
-  Future<bool> updateMessage(Message message) async {
+  // Получить публичные каналы
+  Future<List<Chat>> getPublicChannels({
+    String? category,
+    String? search,
+    int limit = 20,
+  }) async {
     try {
-      final success = await _chatService.updateMessage(message);
-      if (success && _messages.containsKey(message.chatId)) {
-        final messages = _messages[message.chatId]!;
-        final index = messages.indexWhere((m) => m.id == message.id);
-        if (index != -1) {
-          messages[index] = message;
-          notifyListeners();
-        }
-        return true;
-      }
-      return false;
+      return await _chatService.getPublicChannels(
+        category: category,
+        search: search,
+        limit: limit,
+      );
     } catch (e) {
-      print('❌ Ошибка обновления сообщения: $e');
-      return false;
+      print('❌ Ошибка получения публичных каналов: $e');
+      return [];
     }
   }
 
@@ -403,28 +312,6 @@ class ChatProvider with ChangeNotifier {
     notifyListeners();
   }
 
-  // Очистить данные
-  void clearData() {
-    // Отписываемся от всех stream'ов
-    _chatsSubscription?.cancel();
-    _chatsSubscription = null;
-
-    for (var subscription in _messageSubscriptions.values) {
-      subscription.cancel();
-    }
-    _messageSubscriptions.clear();
-
-    // Очищаем данные
-    _chats.clear();
-    _filteredChats.clear();
-    _messages.clear();
-    _selectedChat = null;
-    _searchQuery = '';
-    _errorMessage = null;
-
-    notifyListeners();
-  }
-
   // Проверка, что provider все еще активен
   bool get mounted => true;
 
@@ -437,7 +324,7 @@ class ChatProvider with ChangeNotifier {
     }
     _messageSubscriptions.clear();
 
-    // Не вызываем _chatService.dispose() - он Singleton
+    _chatService.dispose();
     super.dispose();
   }
 }

@@ -1,6 +1,7 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:my_app/pages/router.dart';
-import 'package:my_app/providers/akort_providers/game_provider.dart';
+import 'package:my_app/providers/akort_providers/project_provider.dart';
 import 'package:my_app/providers/chat_providers/chat_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:my_app/providers/news_providers/news_provider.dart';
@@ -76,20 +77,55 @@ class MyApp extends StatelessWidget {
           create: (_) => NewsProvider(),
         ),
         ChangeNotifierProvider(
-          create: (_) => GameProvider(),
+          create: (context) {
+            final projectProvider = ProjectProvider();
+            // Инициализируем ProjectProvider после создания и проверки авторизации
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              print('🔄 Initializing ProjectProvider...');
+              final authProvider = Provider.of<AuthProvider>(
+                  context, listen: false);
+
+              if (authProvider.isAuthenticated) {
+                print('👤 User authenticated, initializing projects...');
+                projectProvider.initialize().then((_) {
+                  print('✅ ProjectProvider initialized successfully');
+                }).catchError((e) {
+                  print('❌ Error initializing ProjectProvider: $e');
+                });
+              } else {
+                print(
+                    '👤 User not authenticated, ProjectProvider ready but not loaded');
+                // Инициализируем без загрузки данных
+                projectProvider.loadProjectTypes().catchError((e) {
+                  print('❌ Error loading project types: $e');
+                });
+              }
+            });
+            return projectProvider;
+          },
         ),
       ],
       child: Consumer<AuthProvider>(
         builder: (context, authProvider, _) {
           print('🎨 Building MaterialApp with AuthProvider...');
 
-          // После успешной аутентификации загружаем чаты
+          // После успешной аутентификации загружаем данные
           if (authProvider.isAuthenticated && authProvider.user != null) {
-            print('🔍 User authenticated, loading chats...');
+            print('🔍 User authenticated, loading data...');
             WidgetsBinding.instance.addPostFrameCallback((_) {
+              // Загружаем чаты
               final chatProvider = Provider.of<ChatProvider>(context, listen: false);
               chatProvider.loadChats().catchError((e) {
                 print('❌ Error loading chats after auth: $e');
+              });
+
+              // Загружаем проекты
+              final projectProvider = Provider.of<ProjectProvider>(
+                  context, listen: false);
+              projectProvider.initialize().then((_) {
+                print('✅ Projects loaded successfully');
+              }).catchError((e) {
+                print('❌ Error loading projects after auth: $e');
               });
             });
           }
@@ -132,18 +168,25 @@ class MyApp extends StatelessWidget {
       fontFamily: 'Arial',
       fontFamilyFallback: ['Helvetica', 'Roboto', 'sans-serif'],
 
-      // ===== APP BAR =====
-      appBarTheme: const AppBarTheme(
-        backgroundColor: Color(0xFF2196F3),
-        foregroundColor: Colors.white,
+      // ===== APP BAR ===== (ОБНОВЛЕННЫЙ ДЛЯ БЕЛОГО APPBAR)
+      appBarTheme: AppBarTheme(
+        backgroundColor: Colors.white,
+        foregroundColor: Colors.black,
         elevation: 0,
-        centerTitle: true,
-        iconTheme: IconThemeData(color: Colors.white),
-        titleTextStyle: TextStyle(
-          fontSize: 20,
+        centerTitle: false,
+        iconTheme: const IconThemeData(color: Colors.black),
+        titleTextStyle: const TextStyle(
+          fontSize: 17,
           fontWeight: FontWeight.w600,
-          color: Colors.white,
+          color: Colors.black,
           fontFamily: 'Arial',
+          letterSpacing: -0.41,
+        ),
+        shape: const Border(
+          bottom: BorderSide(
+            color: Color(0xFFC6C6C8),
+            width: 0.5,
+          ),
         ),
       ),
 
@@ -235,19 +278,19 @@ class MyApp extends StatelessWidget {
           fontSize: 14,
           fontWeight: FontWeight.w600,
           fontFamily: 'Arial',
-          color: Colors.white,
+          color: Color(0xFF2196F3),
         ),
         labelMedium: TextStyle(
           fontSize: 12,
           fontWeight: FontWeight.w500,
           fontFamily: 'Arial',
-          color: Colors.white70,
+          color: Color(0xFF2196F3),
         ),
         labelSmall: TextStyle(
           fontSize: 10,
           fontWeight: FontWeight.w400,
           fontFamily: 'Arial',
-          color: Colors.white60,
+          color: Color(0xFF2196F3),
         ),
       ),
 
@@ -264,9 +307,9 @@ class MyApp extends StatelessWidget {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(8.0),
           ),
-          elevation: 2,
+          elevation: 0,
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-          minimumSize: const Size(88, 48),
+          minimumSize: const Size(88, 44),
         ),
       ),
 
@@ -315,13 +358,17 @@ class MyApp extends StatelessWidget {
       ),
 
       // ===== КАРТОЧКИ =====
-      cardTheme: const CardThemeData(
-        elevation: 2,
+      cardTheme: CardThemeData(
+        elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(12.0)),
+          borderRadius: BorderRadius.circular(12.0),
+          side: const BorderSide(
+            color: Color(0xFFE0E0E0),
+            width: 0.5,
+          ),
         ),
         color: Colors.white,
-        margin: EdgeInsets.all(8),
+        margin: const EdgeInsets.all(8),
       ),
 
       // ===== СПИСКИ =====
@@ -331,15 +378,16 @@ class MyApp extends StatelessWidget {
           borderRadius: BorderRadius.all(Radius.circular(12.0)),
         ),
         contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        iconColor: Color(0xFF2196F3),
       ),
 
       // ===== ПРОЧЕЕ =====
       visualDensity: VisualDensity.adaptivePlatformDensity,
       useMaterial3: false,
-      dialogTheme: const DialogThemeData(
+      dialogTheme: DialogThemeData(
         backgroundColor: Colors.white,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(16.0)),
+          borderRadius: BorderRadius.circular(16.0),
         ),
       ),
 
@@ -364,6 +412,30 @@ class MyApp extends StatelessWidget {
           fontFamily: 'Arial',
         ),
       ),
+
+      // ===== ТАБЫ =====
+      tabBarTheme: TabBarThemeData(
+        indicator: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: const Color(0xFF2196F3),
+              width: 2.0,
+            ),
+          ),
+        ),
+        labelColor: const Color(0xFF2196F3),
+        unselectedLabelColor: const Color(0xFF8E8E93),
+        labelStyle: const TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          fontFamily: 'Arial',
+        ),
+        unselectedLabelStyle: const TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w400,
+          fontFamily: 'Arial',
+        ),
+      ),
     );
   }
 
@@ -371,22 +443,83 @@ class MyApp extends StatelessWidget {
     return ThemeData(
       brightness: Brightness.dark,
       primarySwatch: Colors.blue,
+      primaryColor: const Color(0xFF2196F3),
       colorScheme: ColorScheme.fromSeed(
         seedColor: const Color(0xFF2196F3),
         brightness: Brightness.dark,
         primary: const Color(0xFF2196F3),
         secondary: const Color(0xFFFF4081),
+        background: const Color(0xFF121212),
+        surface: const Color(0xFF1E1E1E),
       ),
-      scaffoldBackgroundColor: const Color(0xFF121212),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: Color(0xFF1E1E1E),
+
+      // ===== APP BAR ДЛЯ ТЕМНОЙ ТЕМЫ =====
+      appBarTheme: AppBarTheme(
+        backgroundColor: const Color(0xFF1E1E1E),
+        foregroundColor: Colors.white,
         elevation: 0,
+        centerTitle: false,
+        iconTheme: const IconThemeData(color: Colors.white),
+        titleTextStyle: const TextStyle(
+          fontSize: 17,
+          fontWeight: FontWeight.w600,
+          color: Colors.white,
+          fontFamily: 'Arial',
+          letterSpacing: -0.41,
+        ),
+        shape: const Border(
+          bottom: BorderSide(
+            color: Color(0xFF333333),
+            width: 0.5,
+          ),
+        ),
       ),
+
+      scaffoldBackgroundColor: const Color(0xFF121212),
+
       cardTheme: CardThemeData(
         color: const Color(0xFF1E1E1E),
-        elevation: 2,
+        elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12.0),
+          side: const BorderSide(
+            color: Color(0xFF333333),
+            width: 0.5,
+          ),
+        ),
+      ),
+
+      // ===== СПИСКИ ДЛЯ ТЕМНОЙ ТЕМЫ =====
+      listTileTheme: const ListTileThemeData(
+        tileColor: Color(0xFF1E1E1E),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(12.0)),
+        ),
+        contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        iconColor: Color(0xFF2196F3),
+      ),
+
+      // ===== ТАБЫ ДЛЯ ТЕМНОЙ ТЕМЫ =====
+      tabBarTheme: TabBarThemeData(
+        indicator: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: const Color(0xFF2196F3),
+              width: 2.0,
+            ),
+          ),
+        ),
+        labelColor: const Color(0xFF2196F3),
+        unselectedLabelColor: const Color(0xFF8E8E93),
+        labelStyle: const TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          fontFamily: 'Arial',
+        ),
+        unselectedLabelStyle: const TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w400,
+          fontFamily: 'Arial',
         ),
       ),
     );
@@ -404,6 +537,24 @@ class ErrorApp extends StatelessWidget {
     return MaterialApp(
       home: Scaffold(
         backgroundColor: Colors.white,
+        appBar: AppBar(
+          backgroundColor: Colors.white,
+          foregroundColor: Colors.black,
+          elevation: 0,
+          title: const Text(
+            'Akort Media',
+            style: TextStyle(
+              color: Colors.black,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          shape: const Border(
+            bottom: BorderSide(
+              color: Color(0xFFC6C6C8),
+              width: 0.5,
+            ),
+          ),
+        ),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(32.0),
