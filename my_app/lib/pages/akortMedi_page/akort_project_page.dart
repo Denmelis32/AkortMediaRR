@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
-import '../../core/models/project.dart';
+import '../../core/models/project_models/project.dart';
 import '../../providers/akort_providers/project_provider.dart';
 
 class AkortProjectsPage extends StatefulWidget {
@@ -21,13 +21,26 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
   bool _showBackToTop = false;
   int _currentPage = 1;
   bool _hasMore = true;
+  String _selectedSection = 'Все проекты';
+  String? _selectedCategory;
+  String? _selectedFilter;
+  final TextEditingController _searchController = TextEditingController();
 
-  // Типы проектов для разделов
   final List<String> _projectSections = [
+    'Все проекты',
     'Мои проекты',
     'Популярные',
+    'Новые',
     'Рекомендации',
-    'Новые'
+  ];
+
+  final List<String> _filterOptions = [
+    'Все',
+    'Игры',
+    'Фильмы',
+    'Музыка',
+    'Книги',
+    'Приложения',
   ];
 
   @override
@@ -35,7 +48,6 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
     super.initState();
     _scrollController.addListener(_scrollListener);
 
-    // Загружаем начальные данные
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final provider = Provider.of<ProjectProvider>(context, listen: false);
       provider.loadProjects();
@@ -56,7 +68,6 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
       _loadMoreProjects();
     }
 
-    // Показывать/скрывать кнопку "Наверх"
     if (_scrollController.position.pixels > 500 && !_showBackToTop) {
       setState(() => _showBackToTop = true);
     } else if (_scrollController.position.pixels <= 500 && _showBackToTop) {
@@ -73,12 +84,10 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
       _currentPage++;
       final provider = Provider.of<ProjectProvider>(context, listen: false);
       await provider.loadProjects(page: _currentPage);
-
-      // Проверяем, есть ли еще проекты
       final currentCount = provider.projects.length;
       _hasMore = currentCount >= (_currentPage * 20);
     } catch (e) {
-      print('Error loading more projects: $e');
+      debugPrint('Error loading more projects: $e');
     } finally {
       setState(() {
         _isLoadingMore = false;
@@ -97,6 +106,7 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
   @override
   void dispose() {
     _scrollController.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -107,125 +117,10 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
             ProjectDetailsPage(
               project: project,
               onAddToMyProjects: () {
-                // Здесь можно реализовать добавление в "Мои проекты"
+                // Добавление в "Мои проекты"
               },
             ),
         fullscreenDialog: true,
-      ),
-    );
-  }
-
-  void _showCategoryInfo(BuildContext context, ProjectCategory category) {
-    final provider = Provider.of<ProjectProvider>(context, listen: false);
-
-    showCupertinoModalPopup(
-      context: context,
-      builder: (context) => CupertinoActionSheet(
-        title: Text(category.name,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-        ),
-        message: Text(
-          'Категория проектов',
-          style: TextStyle(
-            fontSize: 14,
-            color: CupertinoColors.secondaryLabel.resolveFrom(context),
-          ),
-        ),
-        actions: [
-          CupertinoActionSheetAction(
-            onPressed: () {
-              Navigator.pop(context);
-              // Здесь можно реализовать фильтрацию по категории
-            },
-            child: const Text('Показать все проекты'),
-          ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Закрыть',
-            style: TextStyle(fontWeight: FontWeight.w600),
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _showStudioStats(BuildContext context) {
-    final provider = Provider.of<ProjectProvider>(context, listen: false);
-
-    // Получаем статистику из проектов
-    final totalProjects = provider.projects.length;
-    final totalViews = provider.projects.fold(
-        0, (sum, project) => sum + project.views);
-    final totalLikes = provider.projects.fold(
-        0, (sum, project) => sum + project.likes);
-    final avgRating = provider.projects.isEmpty ? 0.0 :
-    provider.projects.fold(0.0, (sum, project) => sum + project.averageRating) /
-        totalProjects;
-
-    showCupertinoModalPopup(
-      context: context,
-      builder: (context) => CupertinoActionSheet(
-        title: const Text('Статистика студии',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-        ),
-        message: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const SizedBox(height: 12),
-            _buildStatRow('Всего проектов', totalProjects.toString()),
-            _buildStatRow('Просмотров', totalViews.toString()),
-            _buildStatRow('Лайков', totalLikes.toString()),
-            _buildStatRow('Средний рейтинг', avgRating.toStringAsFixed(1)),
-          ],
-        ),
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Закрыть',
-            style: TextStyle(fontWeight: FontWeight.w600),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildStatRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(label,
-            style: TextStyle(
-              fontSize: 15,
-              color: CupertinoColors.secondaryLabel.resolveFrom(context),
-            ),
-          ),
-          Text(value,
-            style: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showAddSuccessNotification(String projectTitle) {
-    showCupertinoDialog(
-      context: context,
-      builder: (context) => CupertinoAlertDialog(
-        title: const Text('Проект добавлен'),
-        content: Text('"$projectTitle" добавлен в ваши проекты'),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () {
-              Navigator.pop(context);
-            },
-            child: const Text('Ок'),
-          ),
-        ],
       ),
     );
   }
@@ -249,14 +144,30 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
           );
 
           if (result['success'] == true) {
-            _showAddSuccessNotification(title);
-            // Обновляем список проектов
+            _showSuccessDialog('Проект добавлен', '"$title" успешно создан');
             provider.loadProjects();
           } else {
             _showErrorDialog(context, result['error'] ?? 'Неизвестная ошибка');
           }
         },
       ),
+    );
+  }
+
+  void _showSuccessDialog(String title, String message) {
+    showCupertinoDialog(
+      context: context,
+      builder: (context) =>
+          CupertinoAlertDialog(
+            title: Text(title),
+            content: Text(message),
+            actions: [
+              CupertinoDialogAction(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Ок'),
+              ),
+            ],
+          ),
     );
   }
 
@@ -277,6 +188,105 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
     );
   }
 
+  Widget _buildSectionButton(String section, int projectCount, int index) {
+    final isSelected = _selectedSection == section;
+    final icon = switch (section) {
+      'Мои проекты' => CupertinoIcons.person_fill,
+      'Популярные' => CupertinoIcons.flame_fill,
+      'Рекомендации' => CupertinoIcons.star_fill,
+      'Новые' => CupertinoIcons.sparkles,
+      _ => CupertinoIcons.cube_fill,
+    };
+    final color = switch (section) {
+      'Мои проекты' => AppColors.blue,
+      'Популярные' => AppColors.orange,
+      'Рекомендации' => AppColors.yellow,
+      'Новые' => AppColors.teal,
+      _ => AppColors.blue,
+    };
+
+    return Padding(
+      padding: EdgeInsets.only(
+          right: index == _projectSections.length - 1 ? 0 : 8),
+      child: CupertinoButton(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+        onPressed: () {
+          setState(() {
+            _selectedSection = section;
+            _visibleProjects = 12;
+          });
+        },
+        color: isSelected ? color : CupertinoColors.secondarySystemBackground
+            .resolveFrom(context),
+        borderRadius: BorderRadius.circular(24),
+        pressedOpacity: 0.7,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 16,
+              color: isSelected ? Colors.white : color,
+            ),
+            const SizedBox(width: 8),
+            Text(
+              section,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: isSelected ? Colors.white : CupertinoColors.label
+                    .resolveFrom(context),
+              ),
+            ),
+            if (projectCount > 0) ...[
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: isSelected ? Colors.white.withOpacity(0.2) : AppColors
+                      .gray5,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  '$projectCount',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: isSelected ? Colors.white : AppColors.gray,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFilterButton(String filter, bool isSelected) {
+    return CupertinoButton(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      onPressed: () {
+        setState(() {
+          _selectedFilter = filter;
+        });
+      },
+      color: isSelected ? AppColors.blue : CupertinoColors
+          .secondarySystemBackground.resolveFrom(context),
+      borderRadius: BorderRadius.circular(20),
+      pressedOpacity: 0.7,
+      child: Text(
+        filter,
+        style: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w500,
+          color: isSelected ? Colors.white : CupertinoColors.label.resolveFrom(
+              context),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Consumer<ProjectProvider>(
@@ -284,6 +294,10 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
         final projects = provider.projects.take(_visibleProjects).toList();
         final myProjects = provider.myProjects;
         final isLoading = provider.isLoading;
+        final projectCount = switch (_selectedSection) {
+          'Мои проекты' => myProjects.length,
+          _ => projects.length,
+        };
 
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: SystemUiOverlayStyle.dark.copyWith(
@@ -294,33 +308,57 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
           child: CupertinoPageScaffold(
             backgroundColor: CupertinoColors.systemBackground.resolveFrom(context),
             navigationBar: CupertinoNavigationBar(
-              backgroundColor: CupertinoColors.secondarySystemBackground.resolveFrom(context),
-              border: const Border(bottom: BorderSide(color: Color(0xFFC6C6C8), width: 0.3)),
-              middle: const Text('СТУДИЯ РАЗРАБОТКИ',
-                style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: -0.5),
+              backgroundColor: Colors.white,
+              border: null,
+              middle: const Text(
+                'Студия разработки',
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 18,
+                  color: AppColors.darkGray,
+                ),
               ),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   CupertinoButton(
                     padding: EdgeInsets.zero,
-                    onPressed: () => _showStudioStats(context),
-                    child: Icon(
-                      CupertinoIcons.chart_bar,
-                      color: _iosSystemBlue,
-                      size: 22,
+                    onPressed: () => _showStudioStats(context, provider),
+                    child: Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: AppColors.lightBlue,
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Icon(
+                        CupertinoIcons.chart_bar,
+                        color: AppColors.blue,
+                        size: 20,
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 8),
                   CupertinoButton(
                     padding: EdgeInsets.zero,
                     onPressed: _addNewProject,
                     child: Container(
-                      width: 32,
-                      height: 32,
+                      width: 36,
+                      height: 36,
                       decoration: BoxDecoration(
-                        color: _iosSystemBlue,
-                        borderRadius: BorderRadius.circular(16),
+                        gradient: const LinearGradient(
+                          colors: [AppColors.blue, AppColors.teal],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        borderRadius: BorderRadius.circular(18),
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppColors.blue.withOpacity(0.3),
+                            blurRadius: 8,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
                       ),
                       child: const Icon(
                         CupertinoIcons.add,
@@ -339,9 +377,9 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                 final isTablet = screenWidth >= 600 && screenWidth < 1024;
                 final isDesktop = screenWidth >= 1024;
 
-                final double horizontalPadding = isMobile ? 16.0 :
-                isTablet ? 24.0 : 32.0;
-
+                final double horizontalPadding = isMobile ? 20.0 : isTablet
+                    ? 28.0
+                    : 36.0;
                 final crossAxisCount = isMobile ? 2 : isTablet ? 3 : 4;
 
                 return Stack(
@@ -350,111 +388,58 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                       controller: _scrollController,
                       physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
                       slivers: [
-                        // 🍎 ЗАГОЛОВОК СТУДИИ С ОБЛОЖКОЙ
-                        SliverAppBar(
-                          expandedHeight: isMobile ? 250 : 300,
-                          floating: false,
-                          pinned: true,
-                          backgroundColor: CupertinoColors.systemBackground.resolveFrom(context),
-                          flexibleSpace: FlexibleSpaceBar(
-                            collapseMode: CollapseMode.pin,
-                            background: _buildStudioHeader(context, isMobile, isTablet, horizontalPadding, provider),
+                        // Поиск (с достаточным отступом сверху)
+                        SliverPadding(
+                          padding: EdgeInsets.fromLTRB(
+                              horizontalPadding, 20, horizontalPadding, 20),
+                          sliver: SliverToBoxAdapter(
+                            child: _buildSearchSection(context),
                           ),
                         ),
 
-                        // 🍎 РАЗДЕЛЫ ПРОЕКТОВ
+                        // Разделы проектов
                         SliverPadding(
-                          padding: EdgeInsets.fromLTRB(horizontalPadding, 20, horizontalPadding, 16),
+                          padding: EdgeInsets.fromLTRB(
+                              horizontalPadding, 0, horizontalPadding, 16),
                           sliver: SliverToBoxAdapter(
                             child: SizedBox(
-                              height: 48,
+                              height: 50,
                               child: ListView.builder(
                                 scrollDirection: Axis.horizontal,
                                 physics: const BouncingScrollPhysics(),
                                 itemCount: _projectSections.length,
                                 itemBuilder: (context, index) {
                                   final section = _projectSections[index];
-                                  final projectCount = index == 0 ? myProjects
-                                      .length : projects.length;
+                                  final count = switch (section) {
+                                    'Мои проекты' => myProjects.length,
+                                    _ => projects.length,
+                                  };
+                                  return _buildSectionButton(
+                                      section, count, index);
+                                },
+                              ),
+                            ),
+                          ),
+                        ),
 
+                        // Фильтры
+                        SliverPadding(
+                          padding: EdgeInsets.fromLTRB(horizontalPadding, 0, horizontalPadding, 16),
+                          sliver: SliverToBoxAdapter(
+                            child: SizedBox(
+                              height: 42,
+                              child: ListView.builder(
+                                scrollDirection: Axis.horizontal,
+                                physics: const BouncingScrollPhysics(),
+                                itemCount: _filterOptions.length,
+                                itemBuilder: (context, index) {
+                                  final filter = _filterOptions[index];
+                                  final isSelected = _selectedFilter == filter;
                                   return Padding(
-                                    padding: EdgeInsets.only(right: index == _projectSections.length - 1 ? 0 : 8),
-                                    child: CupertinoButton(
-                                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                                      onPressed: () {
-                                        setState(() {
-                                          _visibleProjects = 12;
-                                        });
-                                      },
-                                      color: index == 0 ? _iosSystemBlue
-                                          .withOpacity(0.9) : CupertinoColors
-                                          .secondarySystemBackground
-                                          .resolveFrom(context),
-                                      borderRadius: BorderRadius.circular(24),
-                                      pressedOpacity: 0.7,
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          if (index == 0) Icon(
-                                              CupertinoIcons.person_fill,
-                                              size: 16,
-                                              color: index == 0
-                                                  ? Colors.white
-                                                  : _iosSystemBlue),
-                                          if (index == 1) Icon(
-                                              CupertinoIcons.flame_fill,
-                                              size: 16,
-                                              color: index == 1
-                                                  ? Colors.white
-                                                  : _iosSystemOrange),
-                                          if (index == 2) Icon(
-                                              CupertinoIcons.star_fill,
-                                              size: 16,
-                                              color: index == 2
-                                                  ? Colors.white
-                                                  : _iosSystemYellow),
-                                          if (index == 3) Icon(
-                                              CupertinoIcons.sparkles, size: 16,
-                                              color: index == 3
-                                                  ? Colors.white
-                                                  : _iosSystemTeal),
-                                          const SizedBox(width: 6),
-                                          Text(
-                                            section,
-                                            style: TextStyle(
-                                              fontSize: 14,
-                                              fontWeight: FontWeight.w600,
-                                              color: index == 0
-                                                  ? Colors.white
-                                                  : CupertinoColors.label
-                                                  .resolveFrom(context),
-                                            ),
-                                          ),
-                                          if (projectCount > 0) ...[
-                                            const SizedBox(width: 8),
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                              decoration: BoxDecoration(
-                                                color: index == 0
-                                                    ? Colors.white.withOpacity(
-                                                    0.2)
-                                                    : _iosSystemGray5,
-                                                borderRadius: BorderRadius.circular(12),
-                                              ),
-                                              child: Text(
-                                                '$projectCount',
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: index == 0 ? Colors
-                                                      .white : _iosSystemGray,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                    ),
+                                    padding: EdgeInsets.only(right: index ==
+                                        _filterOptions.length - 1 ? 0 : 8),
+                                    child: _buildFilterButton(
+                                        filter, isSelected),
                                   );
                                 },
                               ),
@@ -462,209 +447,132 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                           ),
                         ),
 
-                        // 🍎 ПОИСК И ФИЛЬТРЫ
+                        // Категории
+                        if (provider.categories.isNotEmpty)
+                          SliverPadding(
+                            padding: EdgeInsets.symmetric(
+                                horizontal: horizontalPadding),
+                            sliver: SliverToBoxAdapter(
+                              child: _buildCategoriesSection(
+                                  provider.categories),
+                            ),
+                          ),
+
+                        // Заголовок проектов с улучшенным дизайном
                         SliverPadding(
-                          padding: EdgeInsets.fromLTRB(horizontalPadding, 0, horizontalPadding, 16),
+                          padding: EdgeInsets.fromLTRB(
+                              horizontalPadding, 28, horizontalPadding, 20),
                           sliver: SliverToBoxAdapter(
                             child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                // Поисковая строка
-                                Container(
-                                  height: 44,
-                                  decoration: BoxDecoration(
-                                    color: CupertinoColors.secondarySystemBackground.resolveFrom(context),
-                                    borderRadius: BorderRadius.circular(12),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black.withOpacity(0.05),
-                                        blurRadius: 10,
-                                        offset: const Offset(0, 2),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment
+                                      .spaceBetween,
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment
+                                            .start,
+                                        children: [
+                                          Text(
+                                            _selectedSection,
+                                            style: TextStyle(
+                                              fontSize: 28,
+                                              fontWeight: FontWeight.w800,
+                                              color: CupertinoColors.label
+                                                  .resolveFrom(context),
+                                              height: 1.0,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 8),
+                                          Text(
+                                            '$projectCount проектов',
+                                            style: TextStyle(
+                                              fontSize: 16,
+                                              color: AppColors.gray2,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                        ],
                                       ),
-                                    ],
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      const SizedBox(width: 16),
-                                      Icon(CupertinoIcons.search,
-                                          color: _iosSystemGray2, size: 20),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: CupertinoTextField(
-                                          placeholder: 'Поиск проектов...',
-                                          placeholderStyle: TextStyle(
-                                              color: _iosSystemGray3,
-                                              fontSize: 15),
-                                          style: TextStyle(color: CupertinoColors.label.resolveFrom(context), fontSize: 15),
-                                          decoration: null,
-                                          cursorColor: _iosSystemBlue,
-                                          cursorHeight: 18,
-                                          cursorWidth: 2,
-                                          autocorrect: false,
-                                          enableSuggestions: true,
-                                          onChanged: (value) {
-                                            // Можно добавить поиск позже
-                                          },
+                                    ),
+                                    if (projects.isNotEmpty)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 16, vertical: 8),
+                                        decoration: BoxDecoration(
+                                          color: AppColors.blue.withOpacity(
+                                              0.1),
+                                          borderRadius: BorderRadius.circular(
+                                              12),
+                                          border: Border.all(
+                                            color: AppColors.blue.withOpacity(
+                                                0.2),
+                                            width: 1,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              CupertinoIcons
+                                                  .arrow_up_arrow_down,
+                                              size: 16,
+                                              color: AppColors.blue,
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              'Сортировка',
+                                              style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w600,
+                                                color: AppColors.blue,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ),
-                                      const SizedBox(width: 8),
-                                    ],
-                                  ),
+                                  ],
                                 ),
                               ],
                             ),
                           ),
                         ),
 
-                        // 🍎 КАТЕГОРИИ
-                        if (provider.categories.isNotEmpty)
-                          SliverPadding(
-                            padding: EdgeInsets.symmetric(
-                                horizontal: horizontalPadding),
-                            sliver: SliverToBoxAdapter(
-                              child: SizedBox(
-                                height: 48,
-                                child: ListView.builder(
-                                  scrollDirection: Axis.horizontal,
-                                  physics: const BouncingScrollPhysics(),
-                                  itemCount: provider.categories.length,
-                                  itemBuilder: (context, index) {
-                                    final category = provider.categories[index];
-                                    return Padding(
-                                      padding: EdgeInsets.only(right: index ==
-                                          provider.categories.length - 1
-                                          ? 0
-                                          : 8),
-                                      child: CupertinoButton(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 16, vertical: 8),
-                                        onPressed: () {
-                                          // Можно добавить фильтрацию по категории
-                                        },
-                                        onLongPress: () =>
-                                            _showCategoryInfo(
-                                                context, category),
-                                        color: CupertinoColors
-                                            .secondarySystemBackground
-                                            .resolveFrom(context),
-                                        borderRadius: BorderRadius.circular(24),
-                                        pressedOpacity: 0.7,
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Icon(
-                                              Icons.category,
-                                              size: 16,
-                                              color: _getCategoryColor(
-                                                  category),
-                                            ),
-                                            const SizedBox(width: 6),
-                                            Flexible(
-                                              child: Text(
-                                                category.name,
-                                                style: TextStyle(
-                                                  fontSize: 14,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: CupertinoColors.label
-                                                      .resolveFrom(context),
-                                                ),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ),
-                            ),
-                          ),
-
-                        // 🍎 ЗАГОЛОВОК ПРОЕКТОВ
-                        if (projects.isNotEmpty)
-                          SliverPadding(
-                            padding: EdgeInsets.fromLTRB(horizontalPadding, 24, horizontalPadding, 16),
-                            sliver: SliverToBoxAdapter(
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Flexible(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        const Text(
-                                          'Все проекты',
-                                          style: TextStyle(
-                                            fontSize: 22,
-                                            fontWeight: FontWeight.w900,
-                                            color: CupertinoColors.label,
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          '${provider.projects
-                                              .length} проектов доступно',
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            color: _iosSystemGray2,
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  CupertinoButton(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 12, vertical: 6),
-                                    onPressed: _addNewProject,
-                                    color: _iosSystemGreen,
-                                    borderRadius: BorderRadius.circular(12),
-                                    pressedOpacity: 0.7,
-                                    child: const Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(CupertinoIcons.add, size: 14,
-                                            color: Colors.white),
-                                        SizedBox(width: 4),
-                                        Flexible(
-                                          child: Text(
-                                            'Добавить',
-                                            style: TextStyle(
-                                              fontSize: 13,
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.w500,
-                                            ),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-
-                        // 🍎 ПУСТОЕ СОСТОЯНИЕ
+                        // Состояние загрузки
                         if (isLoading && projects.isEmpty)
                           SliverToBoxAdapter(
                             child: Padding(
                               padding: EdgeInsets.all(horizontalPadding),
                               child: Column(
                                 children: [
-                                  const SizedBox(height: 40),
-                                  const CupertinoActivityIndicator(radius: 20),
-                                  const SizedBox(height: 16),
-                                  Text('Загрузка проектов...',
+                                  const SizedBox(height: 80),
+                                  Container(
+                                    width: 64,
+                                    height: 64,
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(32),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black.withOpacity(0.05),
+                                          blurRadius: 16,
+                                          offset: const Offset(0, 4),
+                                        ),
+                                      ],
+                                    ),
+                                    child: const CupertinoActivityIndicator(
+                                        radius: 20),
+                                  ),
+                                  const SizedBox(height: 24),
+                                  Text(
+                                    'Загружаем проекты...',
                                     style: TextStyle(
-                                      fontSize: 14,
-                                      color: _iosSystemGray2,
+                                      fontSize: 17,
+                                      color: AppColors.gray2,
+                                      fontWeight: FontWeight.w500,
                                     ),
                                   ),
                                 ],
@@ -672,102 +580,150 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                             ),
                           ),
 
+                        // Пустое состояние с улучшенным дизайном
                         if (!isLoading && projects.isEmpty)
                           SliverToBoxAdapter(
                             child: Padding(
                               padding: EdgeInsets.all(horizontalPadding),
                               child: Column(
                                 children: [
-                                  const SizedBox(height: 40),
+                                  const SizedBox(height: 60),
                                   Container(
-                                    padding: const EdgeInsets.all(24),
+                                    padding: const EdgeInsets.all(40),
                                     decoration: BoxDecoration(
-                                      color: CupertinoColors.secondarySystemBackground.resolveFrom(context),
-                                      borderRadius: BorderRadius.circular(20),
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(24),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black.withOpacity(0.05),
+                                          blurRadius: 20,
+                                          offset: const Offset(0, 8),
+                                        ),
+                                      ],
                                     ),
                                     child: Column(
                                       children: [
-                                        Icon(
-                                          CupertinoIcons.folder,
-                                          size: 64,
-                                          color: _iosSystemGray4,
+                                        Container(
+                                          width: 120,
+                                          height: 120,
+                                          decoration: BoxDecoration(
+                                            color: AppColors.lightBlue,
+                                            borderRadius: BorderRadius.circular(
+                                                60),
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: AppColors.blue
+                                                    .withOpacity(0.15),
+                                                blurRadius: 20,
+                                                offset: const Offset(0, 8),
+                                              ),
+                                            ],
+                                          ),
+                                          child: Icon(
+                                            CupertinoIcons.folder,
+                                            size: 56,
+                                            color: AppColors.blue,
+                                          ),
                                         ),
-                                        const SizedBox(height: 16),
+                                        const SizedBox(height: 32),
                                         const Text(
                                           'Пока нет проектов',
                                           style: TextStyle(
-                                            fontSize: 18,
-                                            fontWeight: FontWeight.w600,
+                                            fontSize: 24,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppColors.darkGray,
                                           ),
                                         ),
-                                        const SizedBox(height: 8),
+                                        const SizedBox(height: 12),
                                         Text(
-                                          'Создайте первый проект в студии',
+                                          'Нажмите "+" в правом верхнем углу,\nчтобы создать первый проект',
                                           style: TextStyle(
-                                            fontSize: 14,
-                                            color: _iosSystemGray2,
+                                            fontSize: 16,
+                                            color: AppColors.gray2,
+                                            height: 1.4,
                                           ),
                                           textAlign: TextAlign.center,
                                         ),
                                         const SizedBox(height: 24),
-                                        SizedBox(
-                                          width: double.infinity,
-                                          height: 48,
-                                          child: CupertinoButton(
-                                            onPressed: _addNewProject,
-                                            color: _iosSystemBlue,
-                                            borderRadius: BorderRadius.circular(12),
-                                            child: const Text('Создать проект'),
+                                        CupertinoButton(
+                                          onPressed: _addNewProject,
+                                          color: AppColors.blue,
+                                          borderRadius: BorderRadius.circular(
+                                              12),
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 32, vertical: 16),
+                                          child: const Text(
+                                            'Создать проект',
+                                            style: TextStyle(
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.w600,
+                                            ),
                                           ),
                                         ),
                                       ],
                                     ),
                                   ),
-                                  const SizedBox(height: 40),
                                 ],
                               ),
                             ),
                           ),
 
-                        // 🍎 СЕТКА ПРОЕКТОВ
+                        // Сетка проектов
                         if (projects.isNotEmpty)
                           SliverPadding(
                             padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
                             sliver: SliverGrid(
                               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                                 crossAxisCount: crossAxisCount,
-                                crossAxisSpacing: isMobile ? 12 : 16,
-                                mainAxisSpacing: isMobile ? 12 : 16,
-                                childAspectRatio: isMobile ? 0.85 : 0.9,
+                                crossAxisSpacing: isMobile ? 16 : 20,
+                                mainAxisSpacing: isMobile ? 16 : 20,
+                                childAspectRatio: isMobile ? 0.88 : 0.92,
                               ),
                               delegate: SliverChildBuilderDelegate(
                                     (context, index) {
                                       final project = projects[index];
                                       return _buildProjectCard(
-                                          project, index, isMobile, context,
-                                          provider);
+                                          project, index, isMobile, context);
                                 },
                                 childCount: projects.length,
                               ),
                             ),
                           ),
 
-                        // 🍎 ИНДИКАТОР ЗАГРУЗКИ
+                        // Индикатор загрузки с улучшенным дизайном
                         if (_isLoadingMore && _hasMore)
                           SliverToBoxAdapter(
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 32),
+                              padding: const EdgeInsets.symmetric(vertical: 40),
                               child: Column(
                                 children: [
-                                  CupertinoActivityIndicator(
-                                    radius: 14,
-                                    color: _iosSystemBlue,
+                                  Container(
+                                    width: 48,
+                                    height: 48,
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(24),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: AppColors.blue.withOpacity(
+                                              0.1),
+                                          blurRadius: 12,
+                                          offset: const Offset(0, 4),
+                                        ),
+                                      ],
+                                    ),
+                                    child: CupertinoActivityIndicator(
+                                      radius: 16,
+                                      color: AppColors.blue,
+                                    ),
                                   ),
-                                  const SizedBox(height: 12),
-                                  Text('Загрузка проектов...',
+                                  const SizedBox(height: 20),
+                                  Text(
+                                    'Загружаем еще проекты...',
                                     style: TextStyle(
-                                      fontSize: 13,
-                                      color: _iosSystemGray2,
+                                      fontSize: 15,
+                                      color: AppColors.gray2,
+                                      fontWeight: FontWeight.w500,
                                     ),
                                   ),
                                 ],
@@ -775,39 +731,58 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                             ),
                           ),
 
-                        // 🍎 ПОДВАЛ
+                        // Подвал с улучшенным дизайном
                         SliverToBoxAdapter(
                           child: Container(
-                            margin: const EdgeInsets.only(top: 40, bottom: 60),
-                            padding: const EdgeInsets.symmetric(vertical: 24),
+                            margin: const EdgeInsets.only(top: 60, bottom: 100),
+                            padding: const EdgeInsets.symmetric(vertical: 32),
                             decoration: BoxDecoration(
                               border: Border(
                                 top: BorderSide(
-                                    color: _iosSystemGray5, width: 1),
+                                    color: AppColors.gray5, width: 1),
                               ),
                             ),
                             child: Column(
                               children: [
-                                const Text('СТУДИЯ РАЗРАБОТКИ',
+                                Container(
+                                  width: 64,
+                                  height: 64,
+                                  decoration: BoxDecoration(
+                                    color: AppColors.lightBlue,
+                                    borderRadius: BorderRadius.circular(32),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: AppColors.blue.withOpacity(0.1),
+                                        blurRadius: 12,
+                                        offset: const Offset(0, 4),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Icon(
+                                    CupertinoIcons.cube_fill,
+                                    size: 32,
+                                    color: AppColors.blue,
+                                  ),
+                                ),
+                                const SizedBox(height: 20),
+                                const Text(
+                                  'Студия разработки',
                                   style: TextStyle(
-                                    fontSize: 13,
+                                    fontSize: 16,
                                     fontWeight: FontWeight.w700,
-                                    color: Color(0xFF8E8E93),
-                                    letterSpacing: 1.5,
+                                    color: AppColors.darkGray,
+                                    letterSpacing: 0.5,
                                   ),
                                 ),
                                 const SizedBox(height: 8),
-                                const Text('Создаем лучшие проекты',
+                                Text(
+                                  'Создаём будущее вместе • © ${DateTime
+                                      .now()
+                                      .year}',
                                   style: TextStyle(
-                                    fontSize: 12,
-                                    color: Color(0xFFAEAEB2),
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text('© ${DateTime.now().year} Все права защищены',
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    color: Color(0xFFC7C7CC),
+                                    fontSize: 14,
+                                    color: AppColors.gray3,
+                                    fontWeight: FontWeight.w400,
                                   ),
                                 ),
                               ],
@@ -817,32 +792,32 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                       ],
                     ),
 
-                    // 🍎 КНОПКА "НАВЕРХ"
+                    // Кнопка "Наверх" с улучшенным дизайном
                     if (_showBackToTop)
                       Positioned(
                         right: horizontalPadding,
-                        bottom: 24,
+                        bottom: 32,
                         child: CupertinoButton(
                           onPressed: _scrollToTop,
                           padding: EdgeInsets.zero,
                           child: Container(
-                            width: 44,
-                            height: 44,
+                            width: 56,
+                            height: 56,
                             decoration: BoxDecoration(
-                              color: CupertinoColors.secondarySystemBackground.resolveFrom(context),
-                              borderRadius: BorderRadius.circular(22),
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(28),
                               boxShadow: [
                                 BoxShadow(
-                                  color: Colors.black.withOpacity(0.1),
-                                  blurRadius: 10,
-                                  offset: const Offset(0, 4),
+                                  color: Colors.black.withOpacity(0.15),
+                                  blurRadius: 16,
+                                  offset: const Offset(0, 6),
                                 ),
                               ],
                             ),
                             child: Icon(
                               CupertinoIcons.chevron_up,
-                              color: _iosSystemBlue,
-                              size: 20,
+                              color: AppColors.blue,
+                              size: 24,
                             ),
                           ),
                         ),
@@ -857,241 +832,171 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
     );
   }
 
-  Widget _buildStudioHeader(BuildContext context, bool isMobile, bool isTablet,
-      double horizontalPadding, ProjectProvider provider) {
-    final projects = provider.projects;
-    final totalProjects = projects.length;
-    final totalViews = projects.fold(0, (sum, project) => sum + project.views);
-
-    return Stack(
-      children: [
-        // ОБЛОЖКА СТУДИИ
-        Positioned.fill(
-          child: Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  _iosSystemBlue.withOpacity(0.9),
-                  _iosSystemBlue.withOpacity(0.7),
-                  CupertinoColors.systemBackground
-                      .resolveFrom(context)
-                      .withOpacity(0.9),
-                  CupertinoColors.systemBackground.resolveFrom(context),
-                ],
+  Widget _buildSearchSection(BuildContext context) {
+    return Container(
+      height: 52,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.05),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+        border: Border.all(
+          color: CupertinoColors.secondarySystemBackground.resolveFrom(context),
+          width: 1,
+        ),
+      ),
+      child: Row(
+        children: [
+          const SizedBox(width: 20),
+          Icon(CupertinoIcons.search, color: AppColors.gray2, size: 22),
+          const SizedBox(width: 14),
+          Expanded(
+            child: CupertinoTextField(
+              controller: _searchController,
+              placeholder: 'Поиск проектов...',
+              placeholderStyle: TextStyle(color: AppColors.gray3, fontSize: 16),
+              style: TextStyle(
+                color: AppColors.darkGray,
+                fontSize: 16,
+                fontWeight: FontWeight.w500,
               ),
+              decoration: null,
+              cursorColor: AppColors.blue,
+              cursorHeight: 20,
+              cursorWidth: 2,
+              autocorrect: false,
+              prefix: null,
+              suffix: _searchController.text.isNotEmpty
+                  ? CupertinoButton(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                onPressed: () {
+                  setState(() {
+                    _searchController.clear();
+                  });
+                },
+                child: Icon(
+                  CupertinoIcons.clear_thick_circled,
+                  color: AppColors.gray3,
+                  size: 20,
+                ),
+              )
+                  : null,
             ),
           ),
-        ),
+          const SizedBox(width: 20),
+        ],
+      ),
+    );
+  }
 
-        // Затемнение для текста
-        Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Colors.black.withOpacity(0.5),
-                Colors.black.withOpacity(0.7),
-                Colors.black.withOpacity(0.8),
-                CupertinoColors.systemBackground.resolveFrom(context).withOpacity(0.9),
-                CupertinoColors.systemBackground.resolveFrom(context),
-              ],
-            ),
-          ),
-        ),
+  Widget _buildCategoriesSection(List<ProjectCategory> categories) {
+    return SizedBox(
+      height: 52,
+      child: ListView.builder(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        itemCount: categories.length,
+        itemBuilder: (context, index) {
+          final category = categories[index];
+          final isSelected = _selectedCategory == category.id;
 
-        SafeArea(
-          bottom: false,
-          child: Padding(
+          return Padding(
             padding: EdgeInsets.only(
-              left: horizontalPadding,
-              right: horizontalPadding,
-              bottom: 24,
-              top: 16,
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.end,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+                right: index == categories.length - 1 ? 0 : 10),
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(26),
+                boxShadow: isSelected
+                    ? [
+                  BoxShadow(
+                    color: _getCategoryColor(category).withOpacity(0.25),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ]
+                    : [],
+              ),
+              child: CupertinoButton(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 22, vertical: 12),
+                onPressed: () {
+                  setState(() {
+                    _selectedCategory = isSelected ? null : category.id;
+                  });
+                },
+                color: isSelected
+                    ? _getCategoryColor(category)
+                    : Colors.white,
+                borderRadius: BorderRadius.circular(26),
+                pressedOpacity: 0.7,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    // Логотип студии
-                    GestureDetector(
-                      onTap: () => _showStudioStats(context),
-                      child: Container(
-                        width: 60,
-                        height: 60,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(16),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withOpacity(0.3),
-                              blurRadius: 10,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                          border: Border.all(
-                            color: Colors.white.withOpacity(0.3),
-                            width: 2,
-                          ),
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(14),
-                          child: Container(
-                            color: Colors.white,
-                            child: const Icon(
-                              CupertinoIcons.folder_fill,
-                              color: Colors.blue,
-                              size: 40,
-                            ),
-                          ),
-                        ),
+                    Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? Colors.white.withOpacity(0.2)
+                            : _getCategoryColor(category).withOpacity(0.1),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Icon(
+                        _getCategoryIcon(category),
+                        size: 16,
+                        color: isSelected ? Colors.white : _getCategoryColor(
+                            category),
                       ),
                     ),
-                    const SizedBox(width: 16),
-
-                    // Информация о студии
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('СТУДИЯ РАЗРАБОТКИ',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                              letterSpacing: 1.5,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text('Создаем проекты мечты',
-                            style: TextStyle(
-                              fontSize: isMobile ? 22 : 26,
-                              fontWeight: FontWeight.w900,
-                              color: Colors.white,
-                              height: 0.95,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            '$totalProjects проектов • $totalViews просмотров',
-                            style: TextStyle(
-                              fontSize: isMobile ? 14 : 16,
-                              color: Colors.white.withOpacity(0.9),
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
+                    const SizedBox(width: 10),
+                    Text(
+                      category.name,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: isSelected ? Colors.white : AppColors.darkGray,
                       ),
                     ),
                   ],
                 ),
-
-                const SizedBox(height: 20),
-
-                // Кнопка добавления нового проекта
-                SizedBox(
-                  width: double.infinity,
-                  height: 48,
-                  child: CupertinoButton(
-                    onPressed: _addNewProject,
-                    color: Colors.white.withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(12),
-                    child: const Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(CupertinoIcons.add_circled, color: Colors.white, size: 20),
-                        SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            'Добавить новый проект',
-                            style: TextStyle(
-                              fontSize: 16,
-                              color: Colors.white,
-                              fontWeight: FontWeight.w600,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildQuickFilterChip({required String label, required IconData icon, required VoidCallback onTap}) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(
-            color: CupertinoColors.tertiarySystemBackground.resolveFrom(context),
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 12, color: _iosSystemBlue),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: CupertinoColors.label.resolveFrom(context),
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
               ),
-              const SizedBox(width: 4),
-              Icon(CupertinoIcons.xmark, size: 12, color: _iosSystemGray3),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
     );
   }
 
   Widget _buildProjectCard(Project project, int index, bool isMobile,
-      BuildContext context, ProjectProvider provider) {
+      BuildContext context) {
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       child: CupertinoButton(
         onPressed: () => _showProjectDetails(context, project),
         padding: EdgeInsets.zero,
         pressedOpacity: 0.85,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         child: Container(
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            color: CupertinoColors.secondarySystemBackground.resolveFrom(context),
+            borderRadius: BorderRadius.circular(20),
+            color: Colors.white,
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withOpacity(0.05),
-                blurRadius: 10,
-                offset: const Offset(0, 2),
+                color: Colors.black.withOpacity(0.08),
+                blurRadius: 16,
+                offset: const Offset(0, 6),
               ),
             ],
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // 🎨 ВЕРХНЯЯ ЧАСТЬ С ИЗОБРАЖЕНИЕМ
+              // Верхняя часть с изображением
               Expanded(
                 flex: 7,
                 child: Stack(
@@ -1099,7 +1004,8 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                     // Изображение проекта
                     Positioned.fill(
                       child: ClipRRect(
-                        borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+                        borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(20)),
                         child: project.posterUrl != null &&
                             project.posterUrl!.isNotEmpty
                             ? Image.network(
@@ -1129,63 +1035,42 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                       ),
                     ),
 
-                    // Затемнение внизу
+                    // Градиент для текста
                     Container(
-                      decoration: const BoxDecoration(
-                        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+                      decoration: BoxDecoration(
+                        borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(20)),
                         gradient: LinearGradient(
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
                           colors: [
                             Colors.transparent,
-                            Colors.black26,
+                            Colors.black.withOpacity(0.7),
                           ],
-                        ),
-                      ),
-                    ),
-
-                    // Тип проекта
-                    Positioned(
-                      top: 12,
-                      left: 12,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.8),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          project.type?.name ?? 'Проект',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            color: _iosSystemBlue,
-                          ),
                         ),
                       ),
                     ),
 
                     // Рейтинг
                     Positioned(
-                      top: 12,
-                      right: 12,
+                      top: 14,
+                      left: 14,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 4),
+                            horizontal: 10, vertical: 6),
                         decoration: BoxDecoration(
-                          color: Colors.black.withOpacity(0.6),
-                          borderRadius: BorderRadius.circular(8),
+                          color: Colors.black.withOpacity(0.7),
+                          borderRadius: BorderRadius.circular(10),
                         ),
                         child: Row(
                           children: [
-                            Icon(CupertinoIcons.star_fill, size: 12,
+                            Icon(CupertinoIcons.star_fill, size: 14,
                                 color: Colors.amber),
-                            const SizedBox(width: 4),
+                            const SizedBox(width: 5),
                             Text(
                               project.averageRating.toStringAsFixed(1),
                               style: const TextStyle(
-                                fontSize: 12,
+                                fontSize: 13,
                                 fontWeight: FontWeight.w700,
                                 color: Colors.white,
                               ),
@@ -1194,101 +1079,128 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
                         ),
                       ),
                     ),
+
+                    // Тип проекта
+                    Positioned(
+                      bottom: 14,
+                      left: 14,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(10),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withOpacity(0.1),
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: Text(
+                          project.type?.name ?? 'Проект',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.blue,
+                          ),
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
 
-              // 📊 НИЖНЯЯ ЧАСТЬ С ИНФОРМАЦИЕЙ
+              // Нижняя часть с информацией
               Expanded(
                 flex: 5,
                 child: Padding(
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.all(18),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      // Название и статистика
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              project.title,
-                              style: TextStyle(
-                                fontSize: isMobile ? 14 : 15,
-                                fontWeight: FontWeight.w700,
-                                color: CupertinoColors.label.resolveFrom(context),
-                              ),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          Column(
-                            children: [
-                              Row(
-                                children: [
-                                  Icon(CupertinoIcons.eye, size: 12,
-                                      color: _iosSystemGray2),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    project.views.toString(),
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: _iosSystemGray2,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Row(
-                                children: [
-                                  Icon(CupertinoIcons.heart, size: 12,
-                                      color: Colors.red),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    project.likes.toString(),
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: _iosSystemGray2,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ],
+                      // Название
+                      Text(
+                        project.title,
+                        style: TextStyle(
+                          fontSize: isMobile ? 16 : 17,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.darkGray,
+                          height: 1.2,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                       ),
 
-                      // Краткое описание
+                      // Описание
                       Text(
                         project.shortDescription,
                         style: TextStyle(
-                          fontSize: 11,
-                          color: _iosSystemGray2,
+                          fontSize: 13,
+                          color: AppColors.gray2,
+                          height: 1.4,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
 
-                      // Кнопка действия
-                      SizedBox(
-                        height: 28,
-                        width: double.infinity,
-                        child: CupertinoButton(
-                          onPressed: () =>
-                              _showProjectDetails(context, project),
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          color: CupertinoColors.secondarySystemFill.resolveFrom(context),
-                          borderRadius: BorderRadius.circular(8),
-                          child: Text(
-                            'ПОДРОБНЕЕ',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: CupertinoColors.secondaryLabel.resolveFrom(context),
+                      // Статистика и кнопка
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(CupertinoIcons.eye, size: 16,
+                                  color: AppColors.gray3),
+                              const SizedBox(width: 6),
+                              Text(
+                                '${project.views}',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: AppColors.gray3,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                          Row(
+                            children: [
+                              Icon(CupertinoIcons.heart, size: 16,
+                                  color: AppColors.red),
+                              const SizedBox(width: 6),
+                              Text(
+                                '${project.likes}',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: AppColors.gray3,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                colors: [AppColors.blue, AppColors.teal],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                              ),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              'Подробнее',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white,
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ),
                     ],
                   ),
@@ -1301,44 +1213,209 @@ class _AkortProjectsPageState extends State<AkortProjectsPage> {
     );
   }
 
-  // Цвета iOS системы
-  static const Color _iosSystemBlue = Color(0xFF007AFF);
-  static const Color _iosSystemGreen = Color(0xFF34C759);
-  static const Color _iosSystemRed = Color(0xFFFF3B30);
-  static const Color _iosSystemOrange = Color(0xFFFF9500);
-  static const Color _iosSystemPurple = Color(0xFF5856D6);
-  static const Color _iosSystemPink = Color(0xFFFF2D55);
-  static const Color _iosSystemYellow = Color(0xFFFFCC00);
-  static const Color _iosSystemTeal = Color(0xFF5AC8FA);
-  static const Color _iosSystemGray = Color(0xFF8E8E93);
-  static const Color _iosSystemGray2 = Color(0xFFAEAEB2);
-  static const Color _iosSystemGray3 = Color(0xFFC7C7CC);
-  static const Color _iosSystemGray4 = Color(0xFFD1D1D6);
-  static const Color _iosSystemGray5 = Color(0xFFE5E5EA);
-  static const Color _iosSystemGray6 = Color(0xFFF2F2F7);
+  void _showStudioStats(BuildContext context, ProjectProvider provider) {
+    final projects = provider.projects;
+    final totalProjects = projects.length;
+    final totalViews = projects.fold(0, (sum, project) => sum + project.views);
+    final totalLikes = projects.fold(0, (sum, project) => sum + project.likes);
+    final avgRating = projects.isEmpty
+        ? 0.0
+        : projects.fold(0.0, (sum, project) => sum + project.averageRating) /
+        totalProjects;
+
+    showCupertinoModalPopup(
+      context: context,
+      builder: (context) =>
+          Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(24)),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.2),
+                  blurRadius: 24,
+                  offset: const Offset(0, -4),
+                ),
+              ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      bottom: BorderSide(color: AppColors.gray5, width: 1),
+                    ),
+                  ),
+                  child: Center(
+                    child: Container(
+                      width: 40,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: AppColors.gray4,
+                        borderRadius: BorderRadius.circular(2.5),
+                      ),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 24, vertical: 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Статистика студии',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.darkGray,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Обзор активности в студии разработки',
+                        style: TextStyle(
+                          fontSize: 15,
+                          color: AppColors.gray2,
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      _buildStatRow('Всего проектов', totalProjects.toString()),
+                      _buildStatRow('Просмотров', totalViews.toString()),
+                      _buildStatRow('Лайков', totalLikes.toString()),
+                      _buildStatRow(
+                          'Средний рейтинг', avgRating.toStringAsFixed(1)),
+                      const SizedBox(height: 20),
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: AppColors.lightBlue,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              CupertinoIcons.info_circle_fill,
+                              color: AppColors.blue,
+                              size: 20,
+                        ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                'Обновлено: ${DateTime
+                                    .now()
+                                    .toString()
+                                    .substring(0, 10)}',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: AppColors.blue,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 32),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 52,
+                        child: CupertinoButton(
+                          onPressed: () => Navigator.pop(context),
+                          color: AppColors.blue,
+                          borderRadius: BorderRadius.circular(12),
+                          child: const Text(
+                            'Закрыть',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+    );
+  }
+
+  Widget _buildStatRow(String label, String value) {
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+      decoration: BoxDecoration(
+        color: AppColors.gray6,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w500,
+              color: AppColors.darkGray,
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              color: AppColors.blue,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Color _getCategoryColor(ProjectCategory category) {
     switch (category.name.toLowerCase()) {
       case 'игры':
-        return _iosSystemBlue;
+        return AppColors.blue;
       case 'фильмы':
-        return _iosSystemPurple;
+        return AppColors.purple;
       case 'музыка':
-        return _iosSystemPink;
+        return AppColors.pink;
       case 'книги':
-        return _iosSystemOrange;
+        return AppColors.orange;
       case 'приложения':
-        return _iosSystemGreen;
+        return AppColors.green;
       default:
-        return _iosSystemGray;
+        return AppColors.gray;
+    }
+  }
+
+  IconData _getCategoryIcon(ProjectCategory category) {
+    switch (category.name.toLowerCase()) {
+      case 'игры':
+        return CupertinoIcons.game_controller;
+      case 'фильмы':
+        return CupertinoIcons.film_fill;
+      case 'музыка':
+        return CupertinoIcons.music_note_2;
+      case 'книги':
+        return CupertinoIcons.book_fill;
+      case 'приложения':
+        return CupertinoIcons.app_fill;
+      default:
+        return CupertinoIcons.cube_fill;
     }
   }
 }
 
-// Диалог добавления нового проекта
 class AddProjectDialog extends StatefulWidget {
   final List<ProjectType> projectTypes;
-  final Function(String, String, int, File?) onAddProject;
+  final Function(String, String, String, File?) onAddProject;
 
   const AddProjectDialog({
     super.key,
@@ -1353,7 +1430,7 @@ class AddProjectDialog extends StatefulWidget {
 class _AddProjectDialogState extends State<AddProjectDialog> {
   final TextEditingController _titleController = TextEditingController();
   final TextEditingController _descriptionController = TextEditingController();
-  int? _selectedTypeId;
+  String? _selectedTypeId;
   File? _selectedCoverImage;
   final ImagePicker _picker = ImagePicker();
 
@@ -1368,138 +1445,297 @@ class _AddProjectDialogState extends State<AddProjectDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return CupertinoAlertDialog(
-      title: const Text('Добавить новый проект'),
-      content: Material(
-        color: Colors.transparent,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(height: 16),
-              // Выбор обложки
-              GestureDetector(
-                onTap: _pickCoverImage,
-                child: Container(
-                  height: 120,
-                  width: double.infinity,
-                  decoration: BoxDecoration(
-                    color: CupertinoColors.secondarySystemBackground.resolveFrom(context),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: CupertinoColors.systemGrey4.resolveFrom(context),
-                      width: 1,
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.2),
+            blurRadius: 24,
+            offset: const Offset(0, -4),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(color: AppColors.gray5, width: 1),
+              ),
+            ),
+            child: Center(
+              child: Container(
+                width: 40,
+                height: 5,
+                decoration: BoxDecoration(
+                  color: AppColors.gray4,
+                  borderRadius: BorderRadius.circular(2.5),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Новый проект',
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.darkGray,
                     ),
                   ),
-                  child: _selectedCoverImage != null
-                      ? ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: Image.file(
-                      _selectedCoverImage!,
-                      fit: BoxFit.cover,
+                  const SizedBox(height: 8),
+                  Text(
+                    'Создайте новый проект в студии разработки',
+                    style: TextStyle(
+                      fontSize: 16,
+                      color: AppColors.gray2,
                     ),
-                  )
-                      : Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        CupertinoIcons.photo_on_rectangle,
-                        size: 40,
-                        color: CupertinoColors.systemGrey3.resolveFrom(context),
+                  ),
+                  const SizedBox(height: 24),
+                  // Выбор обложки
+                  GestureDetector(
+                    onTap: _pickCoverImage,
+                    child: Container(
+                      height: 160,
+                      width: double.infinity,
+                      decoration: BoxDecoration(
+                        color: AppColors.gray6,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: AppColors.gray4,
+                          width: 2,
+                          style: BorderStyle.solid,
+                        ),
                       ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Добавить обложку',
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: CupertinoColors.systemGrey3,
+                      child: _selectedCoverImage != null
+                          ? ClipRRect(
+                        borderRadius: BorderRadius.circular(14),
+                        child: Image.file(
+                          _selectedCoverImage!,
+                          fit: BoxFit.cover,
+                        ),
+                      )
+                          : Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 60,
+                            height: 60,
+                            decoration: BoxDecoration(
+                              color: AppColors.blue.withOpacity(0.1),
+                              borderRadius: BorderRadius.circular(30),
+                            ),
+                            child: Icon(
+                              CupertinoIcons.photo_on_rectangle,
+                              size: 32,
+                              color: AppColors.blue,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          Text(
+                            'Добавить обложку',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.darkGray,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Нажмите для выбора изображения',
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: AppColors.gray2,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  // Название проекта
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(left: 4, bottom: 8),
+                        child: Text(
+                          'Название проекта',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.darkGray,
+                          ),
+                        ),
+                      ),
+                      CupertinoTextField(
+                        controller: _titleController,
+                        placeholder: 'Введите название проекта',
+                        padding: const EdgeInsets.all(18),
+                        decoration: BoxDecoration(
+                          color: AppColors.gray6,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: AppColors.gray5),
+                        ),
+                        style: const TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w500),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  // Описание
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(left: 4, bottom: 8),
+                        child: Text(
+                          'Описание проекта',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.darkGray,
+                          ),
+                        ),
+                      ),
+                      CupertinoTextField(
+                        controller: _descriptionController,
+                        placeholder: 'Опишите ваш проект',
+                        maxLines: 4,
+                        padding: const EdgeInsets.all(18),
+                        decoration: BoxDecoration(
+                          color: AppColors.gray6,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: AppColors.gray5),
+                        ),
+                        style: const TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w500),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  // Выбор типа проекта
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(left: 4, bottom: 8),
+                        child: Text(
+                          'Тип проекта',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.darkGray,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        decoration: BoxDecoration(
+                          color: AppColors.gray6,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: AppColors.gray5),
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String?>(
+                            value: _selectedTypeId,
+                            isExpanded: true,
+                            icon: Icon(CupertinoIcons.chevron_down,
+                                color: AppColors.gray2, size: 20),
+                            hint: Text(
+                              'Выберите тип проекта',
+                              style: TextStyle(
+                                  color: AppColors.gray3, fontSize: 16),
+                            ),
+                            style: const TextStyle(fontSize: 16,
+                                color: AppColors.darkGray,
+                                fontWeight: FontWeight.w500),
+                            items: widget.projectTypes.map((type) {
+                              return DropdownMenuItem<String?>(
+                                value: type.id,
+                                child: Text(type.name),
+                              );
+                            }).toList(),
+                            onChanged: (value) {
+                              setState(() {
+                                _selectedTypeId = value;
+                              });
+                            },
+                          ),
                         ),
                       ),
                     ],
                   ),
-                ),
+                  const SizedBox(height: 32),
+                ],
               ),
-              const SizedBox(height: 16),
-              // Название проекта
-              CupertinoTextField(
-                controller: _titleController,
-                placeholder: 'Название проекта',
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: CupertinoColors.tertiarySystemBackground.resolveFrom(context),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: CupertinoColors.systemGrey4.resolveFrom(context)),
-                ),
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(color: AppColors.gray5, width: 1),
               ),
-              const SizedBox(height: 12),
-              // Описание
-              CupertinoTextField(
-                controller: _descriptionController,
-                placeholder: 'Описание проекта',
-                maxLines: 3,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: CupertinoColors.tertiarySystemBackground.resolveFrom(context),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: CupertinoColors.systemGrey4.resolveFrom(context)),
-                ),
-              ),
-              const SizedBox(height: 12),
-              // Выбор типа проекта
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                decoration: BoxDecoration(
-                  color: CupertinoColors.tertiarySystemBackground.resolveFrom(context),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: CupertinoColors.systemGrey4.resolveFrom(context)),
-                ),
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<int?>(
-                    value: _selectedTypeId,
-                    isExpanded: true,
-                    icon: Icon(CupertinoIcons.chevron_down,
-                        color: CupertinoColors.systemGrey2.resolveFrom(context)),
-                    hint: const Text('Выберите тип проекта'),
-                    items: widget.projectTypes.map((type) {
-                      return DropdownMenuItem<int?>(
-                        value: int.parse(type.id),
-                        child: Text(
-                          type.name,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      );
-                    }).toList(),
-                    onChanged: (value) {
-                      setState(() {
-                        _selectedTypeId = value;
-                      });
-                    },
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: CupertinoButton(
+                    onPressed: () => Navigator.pop(context),
+                    color: AppColors.gray5,
+                    borderRadius: BorderRadius.circular(12),
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: Text(
+                      'Отмена',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.darkGray,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(width: 12),
+                Expanded(
+                  child: CupertinoButton(
+                    onPressed: () {
+                      if (_titleController.text.isNotEmpty &&
+                          _selectedTypeId != null) {
+                        widget.onAddProject(
+                          _titleController.text,
+                          _descriptionController.text,
+                          _selectedTypeId!,
+                          _selectedCoverImage,
+                        );
+                      }
+                    },
+                    color: AppColors.blue,
+                    borderRadius: BorderRadius.circular(12),
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: const Text(
+                      'Создать',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
+        ],
       ),
-      actions: <Widget>[
-        CupertinoDialogAction(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Отмена'),
-        ),
-        CupertinoDialogAction(
-          onPressed: () {
-            if (_titleController.text.isNotEmpty && _selectedTypeId != null) {
-              widget.onAddProject(
-                _titleController.text,
-                _descriptionController.text,
-                _selectedTypeId!,
-                _selectedCoverImage,
-              );
-            }
-          },
-          child: const Text('Добавить'),
-        ),
-      ],
     );
   }
 }
@@ -1508,14 +1744,19 @@ class ProjectDetailsPage extends StatefulWidget {
   final Project project;
   final Function()? onAddToMyProjects;
 
-  const ProjectDetailsPage(
-      {super.key, required this.project, this.onAddToMyProjects});
+  const ProjectDetailsPage({
+    super.key,
+    required this.project,
+    this.onAddToMyProjects,
+  });
 
   @override
   State<ProjectDetailsPage> createState() => _ProjectDetailsPageState();
 }
 
 class _ProjectDetailsPageState extends State<ProjectDetailsPage> {
+  bool _isLiked = false;
+
   @override
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.of(context).size.width;
@@ -1524,120 +1765,151 @@ class _ProjectDetailsPageState extends State<ProjectDetailsPage> {
     return CupertinoPageScaffold(
       backgroundColor: CupertinoColors.systemBackground.resolveFrom(context),
       navigationBar: CupertinoNavigationBar(
-        backgroundColor: CupertinoColors.secondarySystemBackground.resolveFrom(context),
-        border: const Border(bottom: BorderSide(color: Color(0xFFC6C6C8), width: 0.3)),
+        backgroundColor: Colors.white,
+        border: null,
         middle: Text(
           widget.project.title,
-          style: const TextStyle(fontWeight: FontWeight.w600),
+          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
-      ),
-      child: SafeArea(
-        top: false,
-        child: CustomScrollView(
-          physics: const BouncingScrollPhysics(),
-          slivers: [
-            // 🏆 ШАПКА ПРОЕКТА
-            SliverAppBar(
-              expandedHeight: isMobile ? 350 : 400,
-              floating: false,
-              pinned: false,
-              backgroundColor: CupertinoColors.systemBackground.resolveFrom(context),
-              flexibleSpace: FlexibleSpaceBar(
-                collapseMode: CollapseMode.pin,
-                background: _buildProjectHeader(context, isMobile),
-              ),
-            ),
-
-            // 📱 ОСНОВНАЯ ИНФОРМАЦИЯ
-            SliverPadding(
-              padding: EdgeInsets.all(isMobile ? 20 : 32),
-              sliver: SliverToBoxAdapter(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Статистика
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: CupertinoColors.secondarySystemBackground
-                            .resolveFrom(context),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: [
-                          _buildStatItem(CupertinoIcons.eye, '${widget.project
-                              .views}', 'Просмотров'),
-                          _buildStatItem(CupertinoIcons.heart, '${widget.project
-                              .likes}', 'Лайков'),
-                          _buildStatItem(CupertinoIcons.star, widget.project
-                              .averageRating.toStringAsFixed(1), 'Рейтинг'),
-                          _buildStatItem(CupertinoIcons.person_2, '${widget
-                              .project.totalRatings}', 'Оценок'),
-                        ],
-                      ),
-                    ),
-
-                    const SizedBox(height: 24),
-
-                    // Описание
-                    const Text(
-                      'Описание',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      widget.project.fullDescription ??
-                          widget.project.shortDescription,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        height: 1.4,
-                        color: CupertinoColors.secondaryLabel,
-                      ),
-                    ),
-
-                    const SizedBox(height: 24),
-
-                    // Информация о проекте
-                    const Text(
-                      'Информация',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-// Вместо getters, используем локальные переменные
-                    _buildInfoRow('Разработчик',
-                        widget.project.developer ?? 'Не указано'),
-                    _buildInfoRow(
-                        'Платформа', widget.project.platform ?? 'Не указано'),
-                    _buildInfoRow(
-                        'Язык', widget.project.language ?? 'Не указано'),
-                    _buildInfoRow('Возрастной рейтинг',
-                        widget.project.ageRating ?? 'Не указано'),
-                    _buildInfoRow('Размер файла',
-                        widget.project.fileSize ?? 'Не указано'),
-
-                  ],
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CupertinoButton(
+              padding: EdgeInsets.zero,
+              onPressed: () {
+                setState(() {
+                  _isLiked = !_isLiked;
+                });
+              },
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: _isLiked ? AppColors.red.withOpacity(0.1) : AppColors
+                      .gray6,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Icon(
+                  _isLiked ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
+                  color: _isLiked ? AppColors.red : AppColors.gray3,
+                  size: 20,
                 ),
               ),
             ),
           ],
         ),
       ),
+      child: CustomScrollView(
+        physics: const BouncingScrollPhysics(),
+        slivers: [
+          SliverAppBar(
+            expandedHeight: isMobile ? 340 : 400,
+            floating: false,
+            pinned: false,
+            backgroundColor: Colors.transparent,
+            flexibleSpace: _buildProjectHeader(isMobile),
+          ),
+          SliverPadding(
+            padding: EdgeInsets.all(isMobile ? 24 : 36),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Статистика
+                  Container(
+                    padding: const EdgeInsets.all(24),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(20),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.05),
+                          blurRadius: 16,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                      children: [
+                        _buildStatItem(
+                            CupertinoIcons.eye, '${widget.project.views}',
+                            'Просмотров'),
+                        _buildStatItem(
+                            CupertinoIcons.heart, '${widget.project.likes}',
+                            'Лайков'),
+                        _buildStatItem(CupertinoIcons.star,
+                            widget.project.averageRating.toStringAsFixed(1),
+                            'Рейтинг'),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 32),
+                  // Описание
+                  const Text(
+                    'Описание проекта',
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.darkGray,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    widget.project.fullDescription ??
+                        widget.project.shortDescription,
+                    style: TextStyle(
+                      fontSize: 16,
+                      height: 1.6,
+                      color: AppColors.gray2,
+                      fontWeight: FontWeight.w400,
+                    ),
+                  ),
+                  const SizedBox(height: 32),
+                  // Информация
+                  const Text(
+                    'Информация',
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.darkGray,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  ..._buildInfoRows(),
+                  const SizedBox(height: 40),
+                  // Кнопка действия
+                  SizedBox(
+                    width: double.infinity,
+                    height: 56,
+                    child: CupertinoButton(
+                      onPressed: widget.onAddToMyProjects,
+                      color: AppColors.blue,
+                      borderRadius: BorderRadius.circular(14),
+                      child: const Text(
+                        'Добавить в мои проекты',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _buildProjectHeader(BuildContext context, bool isMobile) {
+  Widget _buildProjectHeader(bool isMobile) {
     return Stack(
       children: [
-        // Фоновое изображение
         Positioned.fill(
           child: widget.project.posterUrl!.isNotEmpty
               ? Image.network(
@@ -1665,74 +1937,73 @@ class _ProjectDetailsPageState extends State<ProjectDetailsPage> {
             ),
           ),
         ),
-
-        // Затемнение
         Container(
           decoration: BoxDecoration(
             gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
+              begin: Alignment.bottomCenter,
+              end: Alignment.topCenter,
               colors: [
-                Colors.black.withOpacity(0.3),
-                Colors.black.withOpacity(0.7),
+                Colors.black.withOpacity(0.9),
+                Colors.transparent,
               ],
             ),
           ),
         ),
-
-        // Контент
-        Padding(
-          padding: EdgeInsets.all(isMobile ? 20 : 32),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.end,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Тип проекта
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.2),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  widget.project.type?.name.toUpperCase() ?? 'ПРОЕКТ',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
+        Align(
+          alignment: Alignment.bottomLeft,
+          child: Padding(
+            padding: EdgeInsets.all(isMobile ? 24 : 36),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(
                     color: Colors.white,
-                    letterSpacing: 0.5,
+                    borderRadius: BorderRadius.circular(10),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.1),
+                        blurRadius: 8,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: Text(
+                    widget.project.type?.name.toUpperCase() ?? 'ПРОЕКТ',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.blue,
+                      letterSpacing: 0.5,
+                    ),
                   ),
                 ),
-              ),
-
-              const SizedBox(height: 16),
-
-              // Название
-              Text(
-                widget.project.title,
-                style: TextStyle(
-                  fontSize: isMobile ? 28 : 36,
-                  fontWeight: FontWeight.w900,
-                  color: Colors.white,
-                  height: 1.1,
+                const SizedBox(height: 20),
+                Text(
+                  widget.project.title,
+                  style: TextStyle(
+                    fontSize: isMobile ? 32 : 36,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                    letterSpacing: -0.5,
+                  ),
                 ),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-
-              const SizedBox(height: 16),
-
-              // Краткое описание
-              Text(
-                widget.project.shortDescription,
-                style: const TextStyle(
-                  fontSize: 16,
-                  color: Colors.white,
+                const SizedBox(height: 16),
+                Text(
+                  widget.project.shortDescription,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    color: Colors.white70,
+                    fontWeight: FontWeight.w400,
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ],
@@ -1742,57 +2013,106 @@ class _ProjectDetailsPageState extends State<ProjectDetailsPage> {
   Widget _buildStatItem(IconData icon, String value, String label) {
     return Column(
       children: [
-        Icon(icon, size: 24, color: _iosSystemBlue),
-        const SizedBox(height: 8),
+        Container(
+          width: 56,
+          height: 56,
+          decoration: BoxDecoration(
+            color: AppColors.lightBlue,
+            borderRadius: BorderRadius.circular(28),
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.blue.withOpacity(0.1),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Icon(icon, size: 28, color: AppColors.blue),
+        ),
+        const SizedBox(height: 12),
         Text(
           value,
           style: const TextStyle(
-            fontSize: 18,
+            fontSize: 22,
             fontWeight: FontWeight.w700,
+            color: AppColors.darkGray,
           ),
         ),
         const SizedBox(height: 4),
         Text(
           label,
           style: TextStyle(
-            fontSize: 12,
-            color: CupertinoColors.secondaryLabel.resolveFrom(context),
+            fontSize: 14,
+            color: AppColors.gray2,
+            fontWeight: FontWeight.w500,
           ),
         ),
       ],
     );
   }
 
-  Widget _buildInfoRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 120,
-            child: Text(
-              '$label:',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: CupertinoColors.secondaryLabel.resolveFrom(context),
-              ),
-            ),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              style: const TextStyle(
-                fontSize: 14,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  List<Widget> _buildInfoRows() {
+    final info = {
+      'Разработчик': widget.project.developer ?? 'Не указан',
+      'Платформа': widget.project.platform ?? 'Не указана',
+      'Язык': widget.project.language ?? 'Не указан',
+      'Возрастной рейтинг': widget.project.ageRating ?? 'Не указан',
+    };
 
-  // Цвета iOS системы
-  static const Color _iosSystemBlue = Color(0xFF007AFF);
+    return info.entries.map((entry) {
+      return Container(
+        margin: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 20),
+        decoration: BoxDecoration(
+          color: AppColors.gray6,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 140,
+              child: Text(
+                '${entry.key}:',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.darkGray,
+                ),
+              ),
+            ),
+            Expanded(
+              child: Text(
+                entry.value,
+                style: TextStyle(
+                  fontSize: 16,
+                  color: AppColors.gray2,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }).toList();
+  }
+}
+
+class AppColors {
+  static const Color blue = Color(0xFF007AFF);
+  static const Color lightBlue = Color(0xFFE6F2FF);
+  static const Color green = Color(0xFF34C759);
+  static const Color red = Color(0xFFFF3B30);
+  static const Color orange = Color(0xFFFF9500);
+  static const Color purple = Color(0xFF5856D6);
+  static const Color pink = Color(0xFFFF2D55);
+  static const Color yellow = Color(0xFFFFCC00);
+  static const Color teal = Color(0xFF5AC8FA);
+  static const Color gray = Color(0xFF8E8E93);
+  static const Color gray2 = Color(0xFFAEAEB2);
+  static const Color gray3 = Color(0xFFC7C7CC);
+  static const Color gray4 = Color(0xFFD1D1D6);
+  static const Color gray5 = Color(0xFFE5E5EA);
+  static const Color gray6 = Color(0xFFF2F2F7);
+  static const Color darkGray = Color(0xFF1D1D1F);
 }

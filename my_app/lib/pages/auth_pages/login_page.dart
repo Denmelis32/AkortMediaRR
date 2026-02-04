@@ -41,7 +41,7 @@ class _LoginPageState extends State<LoginPage> with SingleTickerProviderStateMix
     super.initState();
 
     // Заполняем тестовыми данными
-    _emailController.text = 'test@example.com';
+    _emailController.text = 'newuser123@example.com';
     _passwordController.text = 'Test123!';
 
     _animationController = AnimationController(
@@ -69,6 +69,13 @@ class _LoginPageState extends State<LoginPage> with SingleTickerProviderStateMix
   }
 
   Future<void> _login() async {
+    // ✅ Простая валидация полей
+    if (_emailController.text.isEmpty || _passwordController.text.isEmpty) {
+      // Показываем ошибку
+      HapticFeedback.heavyImpact();
+      return;
+    }
+
     HapticFeedback.selectionClick();
 
     final authProvider = context.read<AuthProvider>();
@@ -95,6 +102,15 @@ class _LoginPageState extends State<LoginPage> with SingleTickerProviderStateMix
       } else {
         // Ошибка уже обработана в AuthProvider
         HapticFeedback.heavyImpact();
+        // Можно показать snackbar с ошибкой
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(result['error'] ?? 'Ошибка входа'),
+              backgroundColor: _iosSystemRed,
+            ),
+          );
+        }
       }
     } catch (e) {
       print('❌ Login error: $e');

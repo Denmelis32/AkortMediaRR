@@ -1,27 +1,238 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:my_app/pages/auth_pages/login_page.dart';
 import 'package:my_app/pages/auth_pages/register_page.dart';
-import 'package:my_app/pages/news_page/news_pages/news_page.dart';
 import 'package:my_app/pages/chat_page/chat_pages/chat_page.dart';
 import 'package:my_app/pages/chat_page/chat_detail_pages/chat_detail_page.dart';
 import 'package:my_app/pages/akortMedi_page/akort_project_page.dart';
 import 'package:my_app/pages/profile_pages/profile_page.dart';
 import 'package:my_app/providers/auth_provider.dart';
 import 'package:my_app/providers/chat_providers/chat_provider.dart';
-import 'package:my_app/core/models/chat.dart';
+import 'package:my_app/providers/news_providers/notification_provider.dart';
+import 'package:my_app/providers/news_providers/search_provider.dart';
+import 'package:my_app/core/models/chat_models/chat.dart';
 import 'package:my_app/core/models/user_model.dart';
-import 'package:my_app/services/auth_service.dart';
+import 'package:my_app/core/utils/storage_manager.dart'; // ✅ Для fallback
+import '../core/models/model_parser.dart';
+import '../features/feed/presentation/pages/feed_page.dart';
 import 'home_shell.dart';
 
+// ✅ Импортируем AppBar, где уже реализован NotificationBottomSheet
+import 'package:my_app/core/widgetes/app_bar.dart';
+
 class AppRouter {
+  // ✅ КЕШ ПОЛЬЗОВАТЕЛЯ
+  static User? _cachedUser;
+  static DateTime? _lastCacheTime;
+
   // ✅ Геттер для проверки авторизации
   static Future<bool> _isAuthenticated(BuildContext context) async {
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    return authProvider.isAuthenticated || await AuthService.isLoggedIn();
+    try {
+      final authProvider = Provider.of<AuthProvider>(context, listen: false);
+
+      // Проверяем состояние авторизации
+      final isAuth = authProvider.isAuthenticated;
+
+      // Если не авторизованы, проверим есть ли сохраненный токен
+      if (!isAuth) {
+        final token = authProvider.token;
+        if (token != null && token.isNotEmpty) {
+          // Если есть токен, проверим его валидность
+          await authProvider.checkAuth();
+          return authProvider.isAuthenticated;
+        }
+      }
+
+      return isAuth;
+    } catch (e) {
+      print('❌ Error checking authentication: $e');
+      return false;
+    }
+  }
+
+  // ✅ Получить текущего пользователя - УЛУЧШЕННАЯ ВЕРСИЯ
+  static User _getCurrentUser(BuildContext context) {
+    return _getCurrentUserImproved(context);
+  }
+
+  // ✅ УЛУЧШЕННЫЙ МЕТОД С КЕШИРОВАНИЕМ
+  static User _getCurrentUserImproved(BuildContext context) {
+    try {
+      // Проверяем кеш (кешируем на 10 секунд)
+      if (_cachedUser != null && _lastCacheTime != null) {
+        final cacheAge = DateTime.now().difference(_lastCacheTime!);
+        if (cacheAge < Duration(seconds: 10)) {
+          return _cachedUser!;
+        }
+      }
+
+      final authProvider = Provider.of<AuthProvider>(context, listen: false);
+
+      // 1. Получаем пользователя напрямую из AuthProvider
+      final providerUser = authProvider.user;
+
+      User resultUser;
+
+      // 2. Если пользователь уже в правильном формате
+      if (providerUser is User) {
+        resultUser = providerUser;
+      }
+      // 3. Если пользователь есть, но в другом формате
+      else if (providerUser != null) {
+        resultUser = _convertToUser(providerUser);
+      }
+      // 4. Если пользователя нет вообще
+      else {
+        print('⚠️ No user in AuthProvider, checking storage...');
+
+        // Пробуем получить из хранилища синхронно
+        try {
+          final storageManager = StorageManager();
+          final userJson = storageManager
+              .getUserSync(); // Используем синхронный метод
+
+          if (userJson != null) {
+            resultUser = ModelParser.parseUser(userJson);
+            // Обновляем AuthProvider
+            authProvider.updateUser(resultUser);
+          } else {
+            resultUser = User.empty;
+          }
+        } catch (e) {
+          print('⚠️ Error getting user from storage: $e');
+          resultUser = User.empty;
+        }
+      }
+
+      // 5. Проверяем, что пользователь валидный
+      if (resultUser.id.isEmpty) {
+        print('⚠️ Invalid user data (empty ID), returning empty user');
+        resultUser = User.empty;
+      }
+
+      // 6. Обновляем кеш
+      _cachedUser = resultUser;
+      _lastCacheTime = DateTime.now();
+
+      return resultUser;
+    } catch (e) {
+      print('❌ Error in _getCurrentUserImproved: $e');
+      return User.empty;
+    }
+  }
+
+  // ✅ Вспомогательный метод для преобразования данных
+  static User _convertToUser(dynamic data) {
+    try {
+      if (data == null) return User.empty;
+
+      // Если это уже User
+      if (data is User) return data;
+
+      // Если это Map<String, dynamic>
+      if (data is Map<String, dynamic>) {
+        return ModelParser.parseUser(data);
+      }
+
+      // Если это Map (любой тип ключей)
+      if (data is Map) {
+        final converted = <String, dynamic>{};
+        data.forEach((key, value) {
+          converted[key.toString()] = value;
+        });
+        return ModelParser.parseUser(converted);
+      }
+
+      // Если это строка, пробуем распарсить как JSON
+      if (data is String) {
+        try {
+          final jsonData = json.decode(data);
+          return ModelParser.parseUser(jsonData);
+        } catch (e) {
+          // Если не JSON, создаем пользователя с ID из строки
+          return User(
+            id: data,
+            username: 'Пользователь',
+            email: '',
+          );
+        }
+      }
+
+      // Если это что-то другое, создаем базового пользователя
+      return User(
+        id: data.toString(),
+        username: 'Пользователь',
+        email: '',
+      );
+    } catch (e) {
+      print('❌ Error converting to User: $e');
+      return User.empty;
+    }
+  }
+
+  // ✅ Метод для принудительного обновления кеша
+  static void clearUserCache() {
+    _cachedUser = null;
+    _lastCacheTime = null;
+    print('🗑️ User cache cleared');
+  }
+
+  // ✅ Метод для получения пользователя с гарантией
+  static User getUserWithFallback(BuildContext context, {User? fallbackUser}) {
+    try {
+      final user = _getCurrentUser(context);
+
+      // Проверяем валидность пользователя
+      if (user.id.isEmpty || user.id == '0') {
+        print('⚠️ Invalid user, using fallback');
+        return fallbackUser ?? User.empty;
+      }
+
+      return user;
+    } catch (e) {
+      print('❌ Error in getUserWithFallback: $e');
+      return fallbackUser ?? User.empty;
+    }
+  }
+
+  // ✅ Метод для инициализации провайдеров при входе в приложение
+  static Future<void> _initializeProviders(BuildContext context) async {
+    try {
+      print('🔧 Initializing providers...');
+
+      final authProvider = Provider.of<AuthProvider>(context, listen: false);
+
+      // Инициализируем NotificationProvider
+      final notificationProvider = Provider.of<NotificationProvider>(
+          context, listen: false);
+      notificationProvider.setAuthProvider(authProvider);
+
+      print('✅ NotificationProvider initialized with AuthProvider');
+
+      // Если пользователь авторизован, загружаем уведомления
+      if (authProvider.isAuthenticated) {
+        print('📥 Loading notifications for authenticated user...');
+        await notificationProvider.loadNotifications(refresh: true);
+
+        // Также загружаем количество непрочитанных
+        await notificationProvider.loadUnreadCount();
+      }
+
+      // Инициализируем SearchProvider
+      final searchProvider = Provider.of<SearchProvider>(
+          context, listen: false);
+      print('✅ SearchProvider initialized');
+
+      // Загружаем историю поиска
+      await searchProvider.loadSearchHistory();
+      print('✅ Search history loaded');
+    } catch (e) {
+      print('⚠️ Error initializing providers: $e');
+    }
   }
 
   // ✅ Главный роутер
@@ -55,61 +266,37 @@ class AppRouter {
         },
       ),
 
-      // 💬 ДЕТАЛЬНАЯ СТРАНИЦА ЧАТА (только для авторизованных)
+      // 💬 ДЕТАЛЬНАЯ СТРАНИЦА ЧАТА (адаптивная - мобильная версия)
       GoRoute(
         path: '/chat/:chatId',
         name: 'chatDetail',
-        builder: (context, state) {
-          final chatId = int.tryParse(state.pathParameters['chatId'] ?? '');
-          if (chatId == null) {
-            return Scaffold(
-              body: Center(
-                child: Text('Неверный ID чата'),
-              ),
-            );
-          }
-
-          final chatProvider = Provider.of<ChatProvider>(context, listen: false);
-          final authProvider = Provider.of<AuthProvider>(context, listen: false);
-
-          // Ищем чат в списке
-          final chat = chatProvider.chats.firstWhere(
-                (c) => c.id == chatId,
-            orElse: () => Chat.empty,
-          );
-
-          if (chat.id == 0) {
-            return Scaffold(
-              body: Center(
-                child: Text('Чат не найден'),
-              ),
-            );
-          }
-
-          final user = authProvider.user;
-
-          return ChatDetailPage(
-            chat: chat,
-            currentUser: user ?? User.empty,
-          );
-        },
-      ),
-
-      // ➕ СОЗДАНИЕ НОВОГО ЧАТА (модальное окно)
-      GoRoute(
-        path: '/chat/create',
-        name: 'createChat',
         pageBuilder: (context, state) {
-          return _buildModalPage(
-            key: state.pageKey,
-            child: _buildCreateChatModal(context),
-            transitionType: TransitionType.slideUp,
-          );
+          final chatId = state.pathParameters['chatId'] ?? '';
+
+          // Проверяем, если это мобильное устройство
+          final isDesktop = MediaQuery
+              .of(context)
+              .size
+              .width >= 768;
+
+          if (!isDesktop) {
+            // На мобильных - отдельный экран
+            return _buildPageWithTransition(
+              key: state.pageKey,
+              child: _buildChatDetailScreen(context, chatId),
+              transitionType: TransitionType.slide,
+            );
+          } else {
+            // На десктопе - возвращаем null (обрабатывается в ChatPage)
+            return MaterialPage(
+              key: state.pageKey,
+              child: const SizedBox.shrink(),
+            );
+          }
         },
       ),
 
       // 🏠 Главная оболочка с табами (только для авторизованных)
-      // AppBar БУДЕТ В HomeShell
       ShellRoute(
         builder: (context, state, child) {
           // Асинхронная проверка авторизации
@@ -137,6 +324,11 @@ class AppRouter {
                 );
               }
 
+              // ✅ ИНИЦИАЛИЗИРУЕМ ПРОВАЙДЕРЫ ПРИ УСПЕШНОЙ АВТОРИЗАЦИИ
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                _initializeProviders(context);
+              });
+
               return HomeShell(
                 key: state.pageKey,
                 child: child,
@@ -152,20 +344,23 @@ class AppRouter {
             pageBuilder: (context, state) {
               return _buildPageWithTransition(
                 key: state.pageKey,
-                child: NewsPage(onLogout: () => _handleLogout(context)),
+                child: const FeedPage(),
                 transitionType: TransitionType.fade,
               );
             },
           ),
 
-          // 💬 ТАБ: ЧАТ
+          // 💬 ТАБ: ЧАТ (адаптивная версия)
           GoRoute(
             path: '/chat',
             name: 'chat',
             pageBuilder: (context, state) {
+              // Получаем параметры из URL
+              final chatId = state.uri.queryParameters['chat'];
+
               return _buildPageWithTransition(
                 key: state.pageKey,
-                child: const ChatPage(),
+                child: ChatPage(selectedChatId: chatId),
                 transitionType: TransitionType.fade,
               );
             },
@@ -189,12 +384,11 @@ class AppRouter {
             path: '/profile',
             name: 'profile',
             pageBuilder: (context, state) {
-              final authProvider = Provider.of<AuthProvider>(context, listen: false);
+              // ✅ ИСПОЛЬЗУЕМ УЛУЧШЕННЫЙ МЕТОД С FALLBACK
+              final user = getUserWithFallback(context);
               return _buildPageWithTransition(
                 key: state.pageKey,
                 child: ProfilePage(
-                  userName: authProvider.user?.displayName ?? 'Пользователь',
-                  userEmail: authProvider.user?.email ?? '',
                   onLogout: () => _handleLogout(context),
                 ),
                 transitionType: TransitionType.fade,
@@ -202,6 +396,19 @@ class AppRouter {
             },
           ),
         ],
+      ),
+
+      // ➕ СОЗДАНИЕ НОВОГО ЧАТА (модальное окно)
+      GoRoute(
+        path: '/chat/create',
+        name: 'createChat',
+        pageBuilder: (context, state) {
+          return _buildModalPage(
+            key: state.pageKey,
+            child: _buildCreateChatModal(context),
+            transitionType: TransitionType.slideUp,
+          );
+        },
       ),
     ],
 
@@ -233,6 +440,22 @@ class AppRouter {
       if (isAuthenticated && isPublicRoute) {
         print('⏩ Redirecting to /');
         return '/';
+      }
+
+      // Если открываем детальную страницу чата на десктопе,
+      // перенаправляем на страницу чатов с параметром
+      final isDesktop = MediaQuery
+          .of(context)
+          .size
+          .width >= 768;
+      final isChatDetailRoute = currentLocation.startsWith('/chat/') &&
+          !currentLocation.contains('/chat/create');
+
+      if (isChatDetailRoute && isDesktop) {
+        final chatId = currentLocation.replaceFirst('/chat/', '');
+        print(
+            '🖥️ Desktop: Redirecting chat detail to chat page with chat=$chatId');
+        return '/chat?chat=$chatId';
       }
 
       // Во всех остальных случаях не перенаправляем
@@ -435,6 +658,42 @@ class AppRouter {
           ),
         );
       },
+    );
+  }
+
+  // 💬 Экран деталей чата
+  static Widget _buildChatDetailScreen(BuildContext context, String chatId) {
+    if (chatId.isEmpty) {
+      return Scaffold(
+        body: Center(
+          child: Text('Неверный ID чата'),
+        ),
+      );
+    }
+
+    final chatProvider = Provider.of<ChatProvider>(context, listen: false);
+
+    // Ищем чат в списке
+    final chat = chatProvider.chats.firstWhere(
+          (c) => c.id == chatId,
+      orElse: () => Chat.empty,
+    );
+
+    if (chat.id.isEmpty || chat.id == '0') {
+      return Scaffold(
+        body: Center(
+          child: Text('Чат не найден'),
+        ),
+      );
+    }
+
+    // Получаем текущего пользователя - ИСПОЛЬЗУЕМ УЛУЧШЕННЫЙ МЕТОД
+    final user = getUserWithFallback(context);
+
+    return ChatDetailPage(
+      chatId: chatId,
+      chat: chat,
+      currentUser: user,
     );
   }
 
@@ -642,6 +901,9 @@ class AppRouter {
       );
 
       if (chat != null) {
+        // Очищаем кеш пользователя при создании нового чата
+        clearUserCache();
+
         // Открываем созданный чат
         WidgetsBinding.instance.addPostFrameCallback((_) {
           GoRouter.of(context).push('/chat/${chat.id}');
@@ -673,6 +935,17 @@ class AppRouter {
 
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
     final chatProvider = Provider.of<ChatProvider>(context, listen: false);
+    final notificationProvider = Provider.of<NotificationProvider>(
+        context, listen: false);
+    final searchProvider = Provider.of<SearchProvider>(context, listen: false);
+
+    // Очищаем кеш перед выходом
+    clearUserCache();
+
+    // Очищаем данные провайдеров
+    notificationProvider.clear();
+    searchProvider.clear();
+
     await authProvider.logout();
 
     // Очищаем историю навигации и переходим на логин
@@ -680,7 +953,55 @@ class AppRouter {
       GoRouter.of(context).go('/login');
     });
 
-    print('✅ Logout completed');
+    print('✅ Logout completed - all providers cleared');
+  }
+
+  // 🔔 Метод для открытия диалогового окна уведомлений (используя уже существующий NotificationBottomSheet)
+  static Future<void> openNotificationDialog(BuildContext context) async {
+    // Проверяем авторизацию
+    final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    if (!authProvider.isAuthenticated) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Для просмотра уведомлений необходимо войти в систему'),
+          backgroundColor: Colors.orange,
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+
+    // Получаем NotificationProvider
+    final notificationProvider = Provider.of<NotificationProvider>(
+        context, listen: false);
+
+    // Если провайдер не инициализирован, инициализируем его
+    if (!notificationProvider.hasAuthProvider) {
+      notificationProvider.setAuthProvider(authProvider);
+    }
+
+    // Загружаем уведомления перед открытием
+    await notificationProvider.loadNotifications(refresh: true);
+
+    // ✅ ИСПОЛЬЗУЕМ УЖЕ СУЩЕСТВУЮЩИЙ NotificationBottomSheet из app_bar.dart
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) =>
+          DraggableScrollableSheet(
+            initialChildSize: 0.9,
+            minChildSize: 0.5,
+            maxChildSize: 0.95,
+            snap: true,
+            builder: (context, scrollController) {
+              return NotificationBottomSheet(
+                scrollController: scrollController,
+                onClose: () => Navigator.pop(context),
+              );
+            },
+          ),
+    );
   }
 }
 
@@ -689,4 +1010,68 @@ enum TransitionType {
   slide,
   scale,
   slideUp,
+}
+
+// 🎯 Утилита для навигации
+class AppNavigation {
+  // 🔔 Открытие диалогового окна уведомлений
+  static Future<void> openNotifications(BuildContext context) async {
+    await AppRouter.openNotificationDialog(context);
+  }
+
+  static void openChat(BuildContext context, String chatId) {
+    final isDesktop = MediaQuery
+        .of(context)
+        .size
+        .width >= 768;
+
+    if (isDesktop) {
+      // На десктопе: используем query параметр
+      context.go('/chat?chat=$chatId');
+    } else {
+      // На мобильных: отдельный экран
+      context.push('/chat/$chatId');
+    }
+  }
+
+  static void createNewChat(BuildContext context) {
+    context.push('/chat/create');
+  }
+
+  static void goToChatList(BuildContext context) {
+    context.go('/chat');
+  }
+
+  // ✅ Очистка кеша при навигации
+  static void clearCache() {
+    AppRouter.clearUserCache();
+  }
+
+  // ✅ Навигация назад с обработкой истории
+  static void goBack(BuildContext context) {
+    if (GoRouter.of(context).canPop()) {
+      GoRouter.of(context).pop();
+    } else {
+      GoRouter.of(context).go('/');
+    }
+  }
+
+  // ✅ Открытие профиля пользователя
+  static void openUserProfile(BuildContext context, String userId) {
+    // Здесь можно добавить логику открытия профиля другого пользователя
+    context.go('/profile'); // Пока открываем свой профиль
+  }
+
+  // ✅ Открытие поста
+  static void openPost(BuildContext context, String postId) {
+    // Здесь можно добавить логику открытия детальной страницы поста
+    // Пока просто переходим в ленту
+    context.go('/');
+  }
+
+  // ✅ Открытие комментариев
+  static void openComments(BuildContext context, String postId) {
+    // Навигация к комментариям поста
+    context.go('/post/$postId/comments');
+  }
 }

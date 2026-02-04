@@ -1,3 +1,4 @@
+// lib/core/api/api_service_auth.dart
 import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
@@ -29,11 +30,15 @@ class ApiServiceAuth {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
       },
+      // ✅ КРИТИЧНО: Принимаем все статусы как валидные (4xx тоже)
+      validateStatus: (status) {
+        return status != null && status < 500; // Принимаем все кроме 5xx
+      },
     );
 
     _dio = Dio(baseOptions);
 
-    // Интерцептор для обработки больших чисел
+    // ОБНОВЛЕННЫЙ INTERCEPTOR для string ID
     _dio.interceptors.add(InterceptorsWrapper(
       onRequest: (options, handler) async {
         print('\n📤 === API REQUEST ===');
@@ -62,18 +67,35 @@ class ApiServiceAuth {
         print('\n✅ === API RESPONSE ===');
         print('📄 Status: ${response.statusCode}');
 
-        if (response.data != null) {
+          // Обработка статусов ошибок
+          if (response.statusCode! >= 400 && response.statusCode! < 500) {
+            print('⚠️ Client error response: ${response.statusCode}');
+            print('📄 Error Data: ${response.data}');
+            handler.next(response); // Продолжаем обработку
+            return;
+          }
+
+          if (response.data != null) {
           try {
-            // Парсим JSON с обработкой больших чисел
             final jsonString = json.encode(response.data);
-            final parsedData = json.decode(
+
+              // ОБНОВЛЕНО: Обработка string ID
+              final parsedData = json.decode(
               jsonString,
               reviver: (key, value) {
-                if (value is num && value > 9007199254740991) {
+                  // ✅ STRING ID SUPPORT: Преобразуем большие числа в string
+                  if (value is num && value > 9007199254740991) {
                   print('🔄 Converting large number to String: $key = $value');
                   return value.toString();
                 }
-                return value;
+                  }
+
+                  // ✅ STRING ID SUPPORT: Проверяем, может быть это уже string ID
+                  if (key == 'id' || key == 'user_id' || key == '_id') {
+                    if (value != null) {
+                      return value.toString();
+                    }
+                  return value;
               },
             );
 
@@ -96,6 +118,14 @@ class ApiServiceAuth {
         if (error.response != null) {
           print('🔴 Response Status: ${error.response!.statusCode}');
           print('🔴 Response Data: ${error.response!.data}');
+
+          // ✅ ВАЖНО: Преобразуем DioError в нормальный ответ для 4xx ошибок
+          if (error.response!.statusCode! >= 400 &&
+              error.response!.statusCode! < 500) {
+            print('🔄 Converting client error to response');
+            handler.resolve(error.response!); // Превращаем ошибку в ответ
+            return;
+          }
         }
 
         handler.next(error);
@@ -103,7 +133,6 @@ class ApiServiceAuth {
     ));
   }
 
-  // Основной метод отправки запросов
   Future<Map<String, dynamic>> sendRequest({
     required String method,
     required String endpoint,
@@ -112,7 +141,6 @@ class ApiServiceAuth {
     try {
       print('🎯 Sending $method request to $endpoint');
 
-      // Убедимся, что endpoint начинается с /
       String path = endpoint.startsWith('/') ? endpoint : '/$endpoint';
 
       final response = await _dio.request(
@@ -121,24 +149,35 @@ class ApiServiceAuth {
         options: Options(method: method),
       );
 
-      if (response.data is Map<String, dynamic>) {
-        return response.data as Map<String, dynamic>;
-      } else if (response.data != null) {
-        return {'data': response.data};
+      print('📥 Response status: ${response.statusCode}');
+
+      // ✅ ВАЖНО: Теперь получаем ответ даже при 4xx статусах
+      final responseData = response.data;
+
+      if (responseData is Map<String, dynamic>) {
+        // Добавляем статус код в ответ
+        final result = Map<String, dynamic>.from(responseData);
+        result['statusCode'] = response.statusCode;
+        return result;
+      } else if (responseData != null) {
+        return {
+          'data': responseData,
+          'statusCode': response.statusCode,
+        };
       } else {
         return {
           'success': true,
           'message': 'Request successful',
+          'statusCode': response.statusCode,
         };
       }
     } on DioException catch (e) {
       print('💥 Dio error: ${e.message}');
 
-      // Форматируем ошибку для единообразия
       Map<String, dynamic> errorResponse = {
         'success': false,
         'error': 'Network error',
-        'statusCode': e.response?.statusCode,
+        'statusCode': e.response?.statusCode ?? 500,
       };
 
       if (e.response?.data != null) {
@@ -155,31 +194,27 @@ class ApiServiceAuth {
       return {
         'success': false,
         'error': e.toString(),
+        'statusCode': 500,
       };
     }
   }
 
-  // 🎯 Сохранение токена
   Future<void> saveToken(String token) async {
     await _storage.saveToken(token);
   }
 
-  // 🎯 Получение токена
   Future<String?> getToken() async {
     return await _storage.getToken();
   }
 
-  // 🎯 Удаление токена
   Future<void> removeToken() async {
     await _storage.removeToken();
   }
 
-  // 🎯 Сохранение данных пользователя
   Future<void> saveUser(Map<String, dynamic> user) async {
     await _storage.saveUser(user);
   }
 
-  // 🎯 Получение данных пользователя
   Future<Map<String, dynamic>?> getUser() async {
     return await _storage.getUser();
   }

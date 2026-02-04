@@ -1,9 +1,10 @@
+// lib/providers/auth_provider.dart - ОБНОВЛЕННЫЙ
 import 'dart:async';
 import 'dart:convert';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 
-
+import '../core/models/model_parser.dart';
 import '../core/models/user_model.dart';
 import '../core/utils/storage_manager.dart';
 import '../core/api/api_service_auth.dart';
@@ -120,7 +121,8 @@ class AuthProvider extends ChangeNotifier {
       final userJson = await _storage.getUser();
 
       if (userJson != null) {
-        _user = User.fromJson(userJson);
+        // ✅ ИСПРАВЛЕНИЕ: Используем ModelParser вместо User.fromJson
+        _user = ModelParser.parseUser(userJson);
         _state = AuthState.authenticated;
         _startAutoRefresh();
         print('👤 User loaded from storage: ${_user?.email}');
@@ -158,7 +160,8 @@ class AuthProvider extends ChangeNotifier {
       );
 
       if (response['success'] == true && response['data']?['user'] != null) {
-        _user = User.fromJson(response['data']['user']);
+        // ✅ ИСПРАВЛЕНИЕ: Используем ModelParser
+        _user = ModelParser.parseUser(response['data']['user']);
         await _storage.saveUser(_user!.toJson());
         _state = AuthState.authenticated;
         _startAutoRefresh();
@@ -198,6 +201,50 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  // ========== ПАРСИНГ ОТВЕТОВ API ==========
+
+  // ✅ УНИВЕРСАЛЬНЫЙ ПАРСЕР ОТВЕТОВ АВТОРИЗАЦИИ
+  Map<String, dynamic> _parseAuthResponse(Map<String, dynamic> response) {
+    try {
+      final statusCode = response['statusCode'] ?? 200;
+      final success = statusCode >= 200 && statusCode < 300;
+
+      // Извлекаем данные
+      final data = response['data'] ?? response;
+
+      // Парсим пользователя если есть
+      User? user;
+      if (data['user'] != null) {
+        user = ModelParser.parseUser(data['user']);
+      }
+
+      // Парсим токен
+      String? token;
+      if (data['token'] != null) {
+        token = data['token'] as String;
+      } else if (response['token'] != null) {
+        token = response['token'] as String;
+      }
+
+      return {
+        'success': success,
+        'statusCode': statusCode,
+        'error': response['error'] ?? response['message'],
+        'message': response['message'],
+        'data': data,
+        'user': user,
+        'token': token,
+      };
+    } catch (e) {
+      print('❌ Error parsing auth response: $e');
+      return {
+        'success': false,
+        'statusCode': 500,
+        'error': 'Ошибка обработки ответа: $e',
+      };
+    }
+  }
+
   // ========== PUBLIC METHODS ==========
 
   // Логин
@@ -213,7 +260,7 @@ class AuthProvider extends ChangeNotifier {
         message: 'Нет подключения к интернету',
       );
       _setError(error);
-      return {'success': false, 'error': error.message};
+      return {'success': false, 'error': error.message, 'statusCode': 0};
     }
 
     _isLoading = true;
@@ -232,33 +279,47 @@ class AuthProvider extends ChangeNotifier {
         },
       );
 
-      print('📥 Login response: ${response['success']}');
+      print(
+          '📥 Login response: ${response['success']}, status: ${response['statusCode']}');
 
-      if (response['success'] == true) {
-        final data = response['data'] ?? response;
+      // ✅ ПАРСИМ ОТВЕТ ЕДИНЫМ МЕТОДОМ
+      final parsedResponse = _parseAuthResponse(response);
 
-        if (data['token'] != null) {
-          _token = data['token'];
-          await _api.saveToken(_token!);
+      // ✅ ВАЖНО: Проверяем статус код
+      final statusCode = parsedResponse['statusCode'] ?? 200;
 
-          if (data['user'] != null) {
-            _user = User.fromJson(data['user']);
-            await _storage.saveUser(_user!.toJson());
+      if (statusCode == 200 || statusCode == 201) {
+        final token = parsedResponse['token'] as String?;
+        final user = parsedResponse['user'] as User?;
+
+        if (token != null) {
+          _token = token;
+          await _api.saveToken(token);
+
+          if (user != null) {
+            _user = user;
+            await _storage.saveUser(user.toJson());
           }
 
           _state = AuthState.authenticated;
           _startAutoRefresh();
 
-          print('✅ Login successful, user: ${_user?.email}');
+          print('✅ Login successful, user: ${user?.email}');
           _safeNotifyListeners();
 
-          return {'success': true, 'message': 'Вход успешен'};
+          return {
+            'success': true,
+            'message': 'Вход успешен',
+            'user': user,
+            'token': token,
+          };
         } else {
-          return {'success': false, 'error': 'No token received from server'};
+          return {'success': false, 'error': 'Не получен токен от сервера'};
         }
       } else {
-        _handleApiError(response);
-        return response;
+        // Ошибка (401, 403 и т.д.)
+        _handleApiError(parsedResponse);
+        return parsedResponse;
       }
     } catch (e) {
       print('❌ Login exception: $e');
@@ -267,10 +328,75 @@ class AuthProvider extends ChangeNotifier {
         message: 'Ошибка входа: $e',
       );
       _setError(error);
-      return {'success': false, 'error': error.message};
+      return {'success': false, 'error': error.message, 'statusCode': 500};
     } finally {
       _isLoading = false;
       _safeNotifyListeners();
+    }
+  }
+
+  // В классе AuthProvider добавьте эти методы:
+
+  Future<void> initialize() async {
+    if (_isInitialized) return;
+
+    print('🔄 Initializing AuthProvider...');
+
+    try {
+      // Устанавливаем таймаут на инициализацию (5 секунд максимум)
+      await Future.any([
+        _initializeInternal(),
+        Future.delayed(Duration(seconds: 5)),
+      ]);
+
+      _isInitialized = true;
+      print('✅ AuthProvider initialization complete');
+    } catch (e) {
+      print('⚠️ AuthProvider init warning: $e');
+      _state = AuthState.unauthenticated;
+      _safeNotifyListeners();
+    }
+  }
+
+  Future<void> _initializeInternal() async {
+    try {
+      // Инициализируем подключение
+      _initConnectivity();
+
+      // Загружаем сохраненные данные с таймаутом
+      await _loadStoredData();
+    } catch (e) {
+      print('❌ Error during AuthProvider init: $e');
+      throw e;
+    }
+  }
+
+
+  Future<void> _loadStoredDataInternal() async {
+    // Загружаем токен из хранилища
+    _token = await _storage.getToken();
+    print('📱 Token loaded: ${_token != null}');
+
+    // Загружаем пользователя из хранилища
+    final userJson = await _storage.getUser();
+
+    if (userJson != null) {
+      _user = ModelParser.parseUser(userJson);
+      _state = AuthState.authenticated;
+      _startAutoRefresh();
+      print('👤 User loaded from storage: ${_user?.email}');
+    } else if (_token != null) {
+      // Если есть токен, но нет пользователя, проверяем токен в фоне
+      _state = AuthState.loading;
+      _safeNotifyListeners();
+
+      // Запускаем проверку токена в фоне, не ждем ее
+      Future.delayed(Duration(milliseconds: 500), () {
+        _validateToken();
+      });
+    } else {
+      _state = AuthState.unauthenticated;
+      print('🔐 No stored credentials found');
     }
   }
 
@@ -291,7 +417,7 @@ class AuthProvider extends ChangeNotifier {
         message: 'Нет подключения к интернету',
       );
       _setError(error);
-      return {'success': false, 'error': error.message};
+      return {'success': false, 'error': error.message, 'statusCode': 0};
     }
 
     _isLoading = true;
@@ -314,33 +440,47 @@ class AuthProvider extends ChangeNotifier {
         },
       );
 
-      print('📥 Register response: ${response['success']}');
+      print(
+          '📥 Register response: ${response['success']}, status: ${response['statusCode']}');
 
-      if (response['success'] == true) {
-        final data = response['data'] ?? response;
+      // ✅ ПАРСИМ ОТВЕТ ЕДИНЫМ МЕТОДОМ
+      final parsedResponse = _parseAuthResponse(response);
 
-        if (data['token'] != null) {
-          _token = data['token'];
-          await _api.saveToken(_token!);
+      // ✅ ВАЖНО: Проверяем статус код
+      final statusCode = parsedResponse['statusCode'] ?? 201;
 
-          if (data['user'] != null) {
-            _user = User.fromJson(data['user']);
-            await _storage.saveUser(_user!.toJson());
+      if (statusCode == 200 || statusCode == 201) {
+        final token = parsedResponse['token'] as String?;
+        final user = parsedResponse['user'] as User?;
+
+        if (token != null) {
+          _token = token;
+          await _api.saveToken(token);
+
+          if (user != null) {
+            _user = user;
+            await _storage.saveUser(user.toJson());
           }
 
           _state = AuthState.authenticated;
           _startAutoRefresh();
 
-          print('✅ Register successful, user: ${_user?.email}');
+          print('✅ Register successful, user: ${user?.email}');
           _safeNotifyListeners();
 
-          return {'success': true, 'message': 'Регистрация успешна'};
+          return {
+            'success': true,
+            'message': 'Регистрация успешна',
+            'user': user,
+            'token': token,
+          };
         } else {
-          return {'success': false, 'error': 'No token received from server'};
+          return {'success': false, 'error': 'Не получен токен от сервера'};
         }
       } else {
-        _handleApiError(response);
-        return response;
+        // Ошибка (400, 409 и т.д.)
+        _handleApiError(parsedResponse);
+        return parsedResponse;
       }
     } catch (e) {
       print('❌ Register exception: $e');
@@ -349,7 +489,7 @@ class AuthProvider extends ChangeNotifier {
         message: 'Ошибка регистрации: $e',
       );
       _setError(error);
-      return {'success': false, 'error': error.message};
+      return {'success': false, 'error': error.message, 'statusCode': 500};
     } finally {
       _isLoading = false;
       _safeNotifyListeners();
@@ -359,7 +499,11 @@ class AuthProvider extends ChangeNotifier {
   // Получение профиля
   Future<Map<String, dynamic>> getProfile() async {
     if (!_isOnline) {
-      return {'success': false, 'error': 'Нет подключения к интернету'};
+      return {
+        'success': false,
+        'error': 'Нет подключения к интернету',
+        'statusCode': 0
+      };
     }
 
     _isLoading = true;
@@ -371,15 +515,25 @@ class AuthProvider extends ChangeNotifier {
         endpoint: 'auth/me',
       );
 
-      if (response['success'] == true && response['data']?['user'] != null) {
-        _user = User.fromJson(response['data']['user']);
-        await _storage.saveUser(_user!.toJson());
-        _safeNotifyListeners();
+      // ✅ ПАРСИМ ОТВЕТ ЕДИНЫМ МЕТОДОМ
+      final parsedResponse = _parseAuthResponse(response);
+
+      if (parsedResponse['success'] == true) {
+        final user = parsedResponse['user'] as User?;
+        if (user != null) {
+          _user = user;
+          await _storage.saveUser(user.toJson());
+          _safeNotifyListeners();
+        }
       }
 
-      return response;
+      return parsedResponse;
     } catch (e) {
-      return {'success': false, 'error': 'Ошибка получения профиля: $e'};
+      return {
+        'success': false,
+        'error': 'Ошибка получения профиля: $e',
+        'statusCode': 500
+      };
     } finally {
       _isLoading = false;
       _safeNotifyListeners();
@@ -393,7 +547,11 @@ class AuthProvider extends ChangeNotifier {
     String? phone,
   }) async {
     if (!_isOnline) {
-      return {'success': false, 'error': 'Нет подключения к интернету'};
+      return {
+        'success': false,
+        'error': 'Нет подключения к интернету',
+        'statusCode': 0
+      };
     }
 
     _isLoading = true;
@@ -410,15 +568,25 @@ class AuthProvider extends ChangeNotifier {
         },
       );
 
-      if (response['success'] == true && response['data']?['user'] != null) {
-        _user = User.fromJson(response['data']['user']);
-        await _storage.saveUser(_user!.toJson());
-        _safeNotifyListeners();
+      // ✅ ПАРСИМ ОТВЕТ ЕДИНЫМ МЕТОДОМ
+      final parsedResponse = _parseAuthResponse(response);
+
+      if (parsedResponse['success'] == true) {
+        final user = parsedResponse['user'] as User?;
+        if (user != null) {
+          _user = user;
+          await _storage.saveUser(user.toJson());
+          _safeNotifyListeners();
+        }
       }
 
-      return response;
+      return parsedResponse;
     } catch (e) {
-      return {'success': false, 'error': 'Ошибка обновления профиля: $e'};
+      return {
+        'success': false,
+        'error': 'Ошибка обновления профиля: $e',
+        'statusCode': 500
+      };
     } finally {
       _isLoading = false;
       _safeNotifyListeners();
@@ -459,10 +627,16 @@ class AuthProvider extends ChangeNotifier {
         endpoint: 'auth/refresh',
       );
 
-      if (response['success'] == true && response['data']?['token'] != null) {
-        _token = response['data']['token'];
-        await _api.saveToken(_token!);
-        return true;
+      // ✅ ПАРСИМ ОТВЕТ ЕДИНЫМ МЕТОДОМ
+      final parsedResponse = _parseAuthResponse(response);
+
+      if (parsedResponse['success'] == true) {
+        final token = parsedResponse['token'] as String?;
+        if (token != null) {
+          _token = token;
+          await _api.saveToken(token);
+          return true;
+        }
       }
     } catch (e) {
       print('❌ Token refresh error: $e');
@@ -483,6 +657,10 @@ class AuthProvider extends ChangeNotifier {
 
     if (statusCode == 401) {
       errorType = AuthErrorType.invalidCredentials;
+    } else if (statusCode == 403) {
+      errorType = AuthErrorType.validation;
+    } else if (statusCode == 409) {
+      errorType = AuthErrorType.validation;
     } else if (statusCode == 422) {
       errorType = AuthErrorType.validation;
     } else if (statusCode != null && statusCode >= 500) {
@@ -504,7 +682,7 @@ class AuthProvider extends ChangeNotifier {
   void _setError(AuthError error) {
     _error = error;
     _state = AuthState.error;
-    print('❌ Auth error set: ${error.message}');
+    print('❌ Auth error set: ${error.message} (${error.statusCode})');
   }
 
   void clearError() {

@@ -1,3 +1,5 @@
+// lib/core/utils/storage_manager.dart
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -24,6 +26,27 @@ class StorageManager {
     }
   }
 
+  // Синхронное получение пользователя (только для кешированных данных)
+  Map<String, dynamic>? getUserSync() {
+    try {
+      if (!_isInitialized) {
+        print(
+            '⚠️ StorageManager not initialized, cannot get user synchronously');
+        return null;
+      }
+
+      final userData = _prefs.getString('user_data');
+      if (userData != null) {
+        final userJson = json.decode(userData) as Map<String, dynamic>;
+        return userJson;
+      }
+      return null;
+    } catch (e) {
+      print('❌ Error getting user synchronously: $e');
+      return null;
+    }
+  }
+
   // Проверка токена на повреждения
   bool _isTokenCorrupted(String token) {
     // Проверка на недопустимые символы
@@ -41,7 +64,7 @@ class StorageManager {
     return false;
   }
 
-  // Проверка JWT формата
+  // Проверка JWT формата (ОБНОВЛЕНО ДЛЯ STRING ID)
   bool _isValidJwtFormat(String token) {
     final parts = token.split('.');
     if (parts.length != 3) {
@@ -60,9 +83,26 @@ class StorageManager {
       final decodedPayload = utf8.decode(base64Url.decode(paddedPayload));
       final jsonPayload = json.decode(decodedPayload);
 
-      // Проверяем обязательные поля
-      if (jsonPayload['user_id'] == null) {
+      // ✅ STRING ID SUPPORT: Проверяем user_id
+      final userId = jsonPayload['user_id'];
+      if (userId == null) {
         print('❌ JWT missing user_id field');
+        return false;
+      }
+
+      // ✅ STRING ID SUPPORT: Проверяем, что это string
+      if (userId is! String) {
+        print('❌ JWT user_id is not a string: ${userId.runtimeType}');
+        return false;
+      }
+
+      // Проверяем длину (может быть 32 символа для hex string)
+      if (userId.length == 32 && RegExp(r'^[a-f0-9]+$').hasMatch(userId)) {
+        print('✅ JWT user_id is valid 32-char hex: $userId');
+      } else if (userId.isNotEmpty) {
+        print('✅ JWT user_id is string: $userId (${userId.length} chars)');
+      } else {
+        print('❌ JWT user_id is empty');
         return false;
       }
 
@@ -83,7 +123,7 @@ class StorageManager {
     }
   }
 
-  // Декодирование токена для отладки
+  // Декодирование токена (ОБНОВЛЕНО)
   Map<String, dynamic>? decodeToken(String token) {
     try {
       final parts = token.split('.');
@@ -96,7 +136,14 @@ class StorageManager {
       }
 
       final decodedPayload = utf8.decode(base64Url.decode(paddedPayload));
-      return json.decode(decodedPayload);
+      final jsonData = json.decode(decodedPayload);
+
+      // ✅ STRING ID SUPPORT: Преобразуем user_id в string
+      if (jsonData['user_id'] != null) {
+        jsonData['user_id'] = jsonData['user_id'].toString();
+      }
+
+      return jsonData;
     } catch (e) {
       print('❌ Error decoding token: $e');
       return null;
@@ -111,24 +158,22 @@ class StorageManager {
       print('📱 Token found in storage: ${token != null}');
 
       if (token != null && token.isNotEmpty) {
-        // ПРОВЕРКА НА ПОВРЕЖДЕННЫЙ ТОКЕН
         if (_isTokenCorrupted(token)) {
           print('❌ Token is corrupted, removing');
           await removeToken();
           return null;
         }
 
-        // ПРОВЕРКА JWT ФОРМАТА
         if (!_isValidJwtFormat(token)) {
           print('❌ Invalid JWT format, removing token');
           await removeToken();
           return null;
         }
 
-        // Декодируем для отладки
         final decoded = decodeToken(token);
         if (decoded != null) {
-          print('🔑 Token user_id: ${decoded['user_id']}');
+          print('🔑 Token user_id: ${decoded['user_id']} (${decoded['user_id']
+              ?.runtimeType})');
           print('🔑 Token email: ${decoded['email']}');
         }
 
@@ -147,7 +192,6 @@ class StorageManager {
   Future<void> saveToken(String token) async {
     await _ensureInitialized();
     try {
-      // Проверяем токен перед сохранением
       if (_isTokenCorrupted(token)) {
         print('❌ Cannot save corrupted token');
         return;
@@ -161,7 +205,6 @@ class StorageManager {
       await _prefs.setString('auth_token', token);
       print('💾 Token saved to storage');
 
-      // Для отладки декодируем и показываем содержимое
       final decoded = decodeToken(token);
       if (decoded != null) {
         print('🔑 Token saved with user_id: ${decoded['user_id']}');
@@ -187,10 +230,15 @@ class StorageManager {
   Future<void> saveUser(Map<String, dynamic> user) async {
     await _ensureInitialized();
     try {
-      // Сохраняем полные данные пользователя
-      await _prefs.setString('user_data', json.encode(user));
+      // ✅ STRING ID SUPPORT: Убедимся, что id сохранен как string
+      final userCopy = Map<String, dynamic>.from(user);
+      if (userCopy['id'] != null) {
+        userCopy['id'] = userCopy['id'].toString();
+      }
 
-      // Сохраняем ключевые поля отдельно для быстрого доступа
+      await _prefs.setString('user_data', json.encode(userCopy));
+
+      // Сохраняем ключевые поля отдельно
       if (user['id'] != null) {
         await _prefs.setString('user_id', user['id'].toString());
       }
@@ -202,7 +250,7 @@ class StorageManager {
       }
 
       print('✅ User data saved: ${user['email'] ?? 'Unknown'}');
-      print('👤 User ID saved: ${user['id'] ?? 'Unknown'}');
+      print('👤 User ID saved as string: ${user['id'] ?? 'Unknown'}');
     } catch (e) {
       print('❌ Error saving user: $e');
     }
@@ -216,7 +264,8 @@ class StorageManager {
       if (userData != null) {
         final userJson = json.decode(userData) as Map<String, dynamic>;
         print('👤 User loaded from storage: ${userJson['email'] ?? 'Unknown'}');
-        print('👤 User ID from storage: ${userJson['id'] ?? 'Unknown'}');
+        print('👤 User ID from storage: ${userJson['id']} (${userJson['id']
+            ?.runtimeType})');
         return userJson;
       }
     } catch (e) {
@@ -271,7 +320,6 @@ class StorageManager {
         return userId;
       }
 
-      // Если нет отдельного поля, пробуем получить из полных данных
       final userData = await getUser();
       if (userData != null && userData['id'] != null) {
         return userData['id'].toString();

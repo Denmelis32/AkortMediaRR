@@ -1,14 +1,41 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:my_app/pages/router.dart';
 import 'package:my_app/providers/akort_providers/project_provider.dart';
 import 'package:my_app/providers/chat_providers/chat_provider.dart';
+import 'package:my_app/providers/news_providers/notification_provider.dart';
+import 'package:my_app/providers/news_providers/search_provider.dart';
+import 'package:my_app/providers/profile_providers/profile_provider.dart';
 import 'package:provider/provider.dart';
-import 'package:my_app/providers/news_providers/news_provider.dart';
-import 'package:my_app/services/auth_service.dart';
 import 'package:my_app/providers/auth_provider.dart';
-import 'package:my_app/core/api/chat_api.dart';
+import 'package:my_app/core/api/api_service_chat.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+// BLoC импорты
+import 'package:my_app/core/api/api_service_feed.dart';
+import 'package:my_app/features/feed/data/datasources/feed_local_data_source.dart';
+import 'package:my_app/features/feed/data/datasources/feed_remote_data_source.dart';
+import 'package:my_app/features/feed/data/repositories/feed_repository_impl.dart';
+import 'package:my_app/features/feed/domain/usecases/get_feed.dart';
+import 'package:my_app/features/feed/domain/usecases/create_post.dart';
+import 'package:my_app/features/feed/domain/usecases/toggle_like.dart';
+import 'package:my_app/features/feed/domain/usecases/toggle_bookmark.dart';
+import 'package:my_app/features/feed/domain/usecases/create_comment.dart';
+import 'package:my_app/features/feed/domain/usecases/create_repost.dart';
+import 'package:my_app/features/feed/domain/usecases/get_trending_hashtags.dart';
+import 'package:my_app/features/feed/domain/usecases/get_notifications.dart';
+
+// НОВЫЕ USE CASES ДЛЯ КОММЕНТАРИЕВ
+import 'package:my_app/features/feed/domain/usecases/get_comments.dart';
+import 'package:my_app/features/feed/domain/usecases/toggle_comment_like.dart';
+import 'package:my_app/features/feed/domain/usecases/get_comment_replies.dart';
+
+import 'package:my_app/features/feed/presentation/bloc/feed_bloc.dart';
+import 'package:my_app/features/feed/presentation/bloc/feed_event.dart';
+
+import 'core/utils/storage_manager.dart';
+import 'features/feed/domain/usecases/toggle_follow.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,36 +47,125 @@ void main() async {
     final prefs = await SharedPreferences.getInstance();
     print('✅ SharedPreferences initialized');
 
-    // Инициализация токена при запуске
-    await AuthService.initializeTokenOnStartup();
-    print('✅ AuthService token initialized');
+    // Создаем AuthProvider и инициализируем его СИНХРОННО
+    final authProvider = AuthProvider();
+    await authProvider.initialize(); // Ждем завершения инициализации
 
-    // Получаем токен и устанавливаем его в ChatApi
-    final token = await AuthService.getToken();
-    if (token != null && token.isNotEmpty) {
-      ChatApi.setAuthToken(token);
-      print('✅ Token set in ChatApi on app startup');
-    } else {
-      print('⚠️ No token found on app startup');
-    }
+    // ✅ СОЗДАЕМ ProfileProvider
+    final profileProvider = ProfileProvider();
 
-    final isLoggedIn = await AuthService.isLoggedIn();
-    print('🔐 User logged in: $isLoggedIn');
-
-    // Проверяем здоровье API (опционально)
-    final apiHealth = await AuthService.checkApiHealth();
-    print('🌐 API Health: $apiHealth');
-
-    runApp(MyApp());
+    // Запускаем приложение сразу с провайдерами
+    runApp(
+      MyApp(
+        authProvider: authProvider,
+        profileProvider: profileProvider,
+      ),
+    );
   } catch (e) {
     print('❌ Error during app initialization: $e');
-    // Запускаем приложение даже при ошибке инициализации
     runApp(ErrorApp(error: e.toString()));
   }
 }
 
-class MyApp extends StatelessWidget {
-  MyApp({super.key});
+class MyApp extends StatefulWidget {
+  final AuthProvider authProvider;
+  final ProfileProvider profileProvider; // ✅ ДОБАВЛЕНО
+
+  const MyApp({
+    super.key,
+    required this.authProvider,
+    required this.profileProvider, // ✅ ДОБАВЛЕНО
+  });
+
+  @override
+  State<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends State<MyApp> {
+  late ApiServiceFeed apiService;
+  late FeedRemoteDataSourceImpl remoteDataSource;
+  late FeedLocalDataSourceImpl localDataSource;
+  late FeedRepositoryImpl feedRepository;
+  late ToggleFollow toggleFollow;
+
+  // Существующие use cases
+  late GetFeed getFeed;
+  late CreatePost createPost;
+  late ToggleLike toggleLike;
+  late ToggleBookmark toggleBookmark;
+  late CreateComment createComment;
+  late CreateRepost createRepost;
+  late GetTrendingHashtags getTrendingHashtags;
+  late GetNotifications getNotifications;
+
+  // НОВЫЕ USE CASES ДЛЯ КОММЕНТАРИЕВ
+  late GetComments getComments;
+  late ToggleCommentLike toggleCommentLike;
+  late GetCommentReplies getCommentReplies;
+
+  @override
+  void initState() {
+    super.initState();
+
+    // Устанавливаем токен в ChatApi если есть
+    if (widget.authProvider.token != null) {
+      ChatApi.setAuthToken(widget.authProvider.token!);
+      print('✅ Token set in ChatApi from AuthProvider');
+    }
+
+    // ✅ ИНИЦИАЛИЗИРУЕМ ProfileProvider
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (widget.authProvider.user != null) {
+        widget.profileProvider.updateUserFromAuth(widget.authProvider.user!);
+        print('✅ User data synced from AuthProvider to ProfileProvider');
+      }
+    });
+
+    // Инициализация BLoC зависимостей
+    _initializeBlocDependencies();
+
+    print('🔍 AuthProvider state on app start: ${widget.authProvider.state}');
+    print('🔍 Is authenticated: ${widget.authProvider.isAuthenticated}');
+    print('🔍 Token exists: ${widget.authProvider.token != null}');
+    print('🔍 User: ${widget.authProvider.user?.email}');
+  }
+
+  void _initializeBlocDependencies() {
+    print('🔄 Initializing BLoC dependencies...');
+
+    // Создаем StorageManager
+    final storageManager = StorageManager();
+    print('✅ StorageManager created');
+
+    // Создаем зависимости для BLoC
+    apiService = ApiServiceFeed();
+    remoteDataSource = FeedRemoteDataSourceImpl(apiService: apiService);
+    localDataSource = FeedLocalDataSourceImpl();
+
+    // ✅ ИСПРАВЛЕНО: Добавляем StorageManager в FeedRepositoryImpl
+    feedRepository = FeedRepositoryImpl(
+      remoteDataSource: remoteDataSource,
+      localDataSource: localDataSource,
+      storageManager: storageManager, // ✅ ДОБАВЛЕНО
+    );
+
+    // СОЗДАЕМ ВСЕ USE CASES
+    getFeed = GetFeed(feedRepository);
+    createPost = CreatePost(feedRepository);
+    toggleLike = ToggleLike(feedRepository);
+    toggleBookmark = ToggleBookmark(feedRepository);
+    createComment = CreateComment(feedRepository);
+    createRepost = CreateRepost(feedRepository);
+    getTrendingHashtags = GetTrendingHashtags(feedRepository);
+    getNotifications = GetNotifications(feedRepository);
+    toggleFollow = ToggleFollow(feedRepository);
+    // НОВЫЕ USE CASES ДЛЯ КОММЕНТАРИЕВ
+    getComments = GetComments(feedRepository);
+    toggleCommentLike = ToggleCommentLike(feedRepository);
+    getCommentReplies = GetCommentReplies(feedRepository);
+
+    print('✅ BLoC dependencies initialized');
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -57,92 +173,87 @@ class MyApp extends StatelessWidget {
 
     return MultiProvider(
       providers: [
-        ChangeNotifierProvider(
-          create: (_) => AuthProvider(),
+        ChangeNotifierProvider<AuthProvider>.value(
+          value: widget.authProvider,
         ),
-        ChangeNotifierProvider(
-          create: (context) {
-            final chatProvider = ChatProvider();
-            // Инициализируем ChatProvider после создания
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              print('🔄 Initializing ChatProvider...');
-              chatProvider.initialize().catchError((e) {
-                print('❌ Error initializing ChatProvider: $e');
-              });
-            });
+        // ✅ ДОБАВЛЕНО: ProfileProvider
+        ChangeNotifierProvider<ProfileProvider>.value(
+          value: widget.profileProvider,
+        ),
+        ChangeNotifierProxyProvider<AuthProvider, ChatProvider>(
+          create: (context) =>
+              ChatProvider(
+                authProvider: Provider.of<AuthProvider>(context, listen: false),
+              ),
+          update: (context, authProvider, chatProvider) {
+            if (chatProvider == null) {
+              return ChatProvider(authProvider: authProvider);
+            }
             return chatProvider;
           },
         ),
-        ChangeNotifierProvider(
-          create: (_) => NewsProvider(),
+        ChangeNotifierProvider<ProjectProvider>(
+          create: (context) => ProjectProvider(),
         ),
-        ChangeNotifierProvider(
-          create: (context) {
-            final projectProvider = ProjectProvider();
-            // Инициализируем ProjectProvider после создания и проверки авторизации
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              print('🔄 Initializing ProjectProvider...');
-              final authProvider = Provider.of<AuthProvider>(
-                  context, listen: false);
-
-              if (authProvider.isAuthenticated) {
-                print('👤 User authenticated, initializing projects...');
-                projectProvider.initialize().then((_) {
-                  print('✅ ProjectProvider initialized successfully');
-                }).catchError((e) {
-                  print('❌ Error initializing ProjectProvider: $e');
-                });
-              } else {
-                print(
-                    '👤 User not authenticated, ProjectProvider ready but not loaded');
-                // Инициализируем без загрузки данных
-                projectProvider.loadProjectTypes().catchError((e) {
-                  print('❌ Error loading project types: $e');
-                });
-              }
-            });
-            return projectProvider;
-          },
+        ChangeNotifierProvider<NotificationProvider>(
+          create: (_) => NotificationProvider(),
+        ),
+        ChangeNotifierProvider<SearchProvider>(
+          create: (_) => SearchProvider(),
         ),
       ],
       child: Consumer<AuthProvider>(
         builder: (context, authProvider, _) {
           print('🎨 Building MaterialApp with AuthProvider...');
 
-          // После успешной аутентификации загружаем данные
-          if (authProvider.isAuthenticated && authProvider.user != null) {
-            print('🔍 User authenticated, loading data...');
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              // Загружаем чаты
-              final chatProvider = Provider.of<ChatProvider>(context, listen: false);
-              chatProvider.loadChats().catchError((e) {
-                print('❌ Error loading chats after auth: $e');
-              });
+          // ✅ СИНХРОНИЗАЦИЯ ДАННЫХ МЕЖДУ ПРОВАЙДЕРАМИ
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            final profileProvider = Provider.of<ProfileProvider>(
+                context, listen: false);
+            if (authProvider.user != null && profileProvider.user == null) {
+              profileProvider.updateUserFromAuth(authProvider.user!);
+              print(
+                  '🔄 User data synced from AuthProvider to ProfileProvider in build');
+            }
+          });
 
-              // Загружаем проекты
-              final projectProvider = Provider.of<ProjectProvider>(
-                  context, listen: false);
-              projectProvider.initialize().then((_) {
-                print('✅ Projects loaded successfully');
-              }).catchError((e) {
-                print('❌ Error loading projects after auth: $e');
-              });
-            });
-          }
+          // Для отладки
+          print('🔍 Current auth state: ${authProvider.state}');
 
-          return MaterialApp.router(
-            routerConfig: AppRouter.router,
-            title: 'AkortMedia',
-            theme: _buildAppTheme(),
-            darkTheme: _buildDarkTheme(),
-            themeMode: ThemeMode.light,
-            debugShowCheckedModeBanner: false,
+          return MultiBlocProvider(
+            providers: [
+              BlocProvider<FeedBloc>(
+                create: (context) =>
+                FeedBloc(
+                  getFeed: getFeed,
+                  createPost: createPost,
+                  toggleLike: toggleLike,
+                  toggleBookmark: toggleBookmark,
+                  createRepost: createRepost,
+                  getTrendingHashtags: getTrendingHashtags,
+                  getComments: getComments,
+                  toggleFollow: toggleFollow,
+                  toggleCommentLike: toggleCommentLike,
+                  getCommentReplies: getCommentReplies,
+                  createComment: createComment,
+                )
+                  ..add(const LoadFeedEvent(refresh: true)),
+              ),
+            ],
+            child: MaterialApp.router(
+              routerConfig: AppRouter.router,
+              title: 'AkortMedia',
+              theme: _buildAppTheme(),
+              darkTheme: _buildDarkTheme(),
+              themeMode: ThemeMode.light,
+              debugShowCheckedModeBanner: false,
 
-            // Настройки для отладки
-            showPerformanceOverlay: false,
-            checkerboardRasterCacheImages: false,
-            checkerboardOffscreenLayers: false,
-            showSemanticsDebugger: false,
+              // Отключите все отладочные настройки
+              showPerformanceOverlay: false,
+              checkerboardRasterCacheImages: false,
+              checkerboardOffscreenLayers: false,
+              showSemanticsDebugger: false,
+            ),
           );
         },
       ),
@@ -414,23 +525,21 @@ class MyApp extends StatelessWidget {
       ),
 
       // ===== ТАБЫ =====
-      tabBarTheme: TabBarThemeData(
-        indicator: BoxDecoration(
-          border: Border(
-            bottom: BorderSide(
-              color: const Color(0xFF2196F3),
-              width: 2.0,
-            ),
+      tabBarTheme: const TabBarThemeData(
+        indicator: UnderlineTabIndicator(
+          borderSide: BorderSide(
+            color: Color(0xFF2196F3),
+            width: 2.0,
           ),
         ),
-        labelColor: const Color(0xFF2196F3),
-        unselectedLabelColor: const Color(0xFF8E8E93),
-        labelStyle: const TextStyle(
+        labelColor: Color(0xFF2196F3),
+        unselectedLabelColor: Color(0xFF8E8E93),
+        labelStyle: TextStyle(
           fontSize: 13,
           fontWeight: FontWeight.w500,
           fontFamily: 'Arial',
         ),
-        unselectedLabelStyle: const TextStyle(
+        unselectedLabelStyle: TextStyle(
           fontSize: 13,
           fontWeight: FontWeight.w400,
           fontFamily: 'Arial',
@@ -454,20 +563,20 @@ class MyApp extends StatelessWidget {
       ),
 
       // ===== APP BAR ДЛЯ ТЕМНОЙ ТЕМЫ =====
-      appBarTheme: AppBarTheme(
-        backgroundColor: const Color(0xFF1E1E1E),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Color(0xFF1E1E1E),
         foregroundColor: Colors.white,
         elevation: 0,
         centerTitle: false,
-        iconTheme: const IconThemeData(color: Colors.white),
-        titleTextStyle: const TextStyle(
+        iconTheme: IconThemeData(color: Colors.white),
+        titleTextStyle: TextStyle(
           fontSize: 17,
           fontWeight: FontWeight.w600,
           color: Colors.white,
           fontFamily: 'Arial',
           letterSpacing: -0.41,
         ),
-        shape: const Border(
+        shape: Border(
           bottom: BorderSide(
             color: Color(0xFF333333),
             width: 0.5,
@@ -500,23 +609,21 @@ class MyApp extends StatelessWidget {
       ),
 
       // ===== ТАБЫ ДЛЯ ТЕМНОЙ ТЕМЫ =====
-      tabBarTheme: TabBarThemeData(
-        indicator: BoxDecoration(
-          border: Border(
-            bottom: BorderSide(
-              color: const Color(0xFF2196F3),
-              width: 2.0,
-            ),
+      tabBarTheme: const TabBarThemeData(
+        indicator: UnderlineTabIndicator(
+          borderSide: BorderSide(
+            color: Color(0xFF2196F3),
+            width: 2.0,
           ),
         ),
-        labelColor: const Color(0xFF2196F3),
-        unselectedLabelColor: const Color(0xFF8E8E93),
-        labelStyle: const TextStyle(
+        labelColor: Color(0xFF2196F3),
+        unselectedLabelColor: Color(0xFF8E8E93),
+        labelStyle: TextStyle(
           fontSize: 13,
           fontWeight: FontWeight.w500,
           fontFamily: 'Arial',
         ),
-        unselectedLabelStyle: const TextStyle(
+        unselectedLabelStyle: TextStyle(
           fontSize: 13,
           fontWeight: FontWeight.w400,
           fontFamily: 'Arial',
@@ -561,13 +668,13 @@ class ErrorApp extends StatelessWidget {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(
+                const Icon(
                   Icons.error_outline,
                   size: 64,
                   color: Colors.red,
                 ),
                 const SizedBox(height: 24),
-                Text(
+                const Text(
                   'Ошибка запуска приложения',
                   style: TextStyle(
                     fontSize: 24,
@@ -576,11 +683,11 @@ class ErrorApp extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 16),
-                Text(
+                const Text(
                   'Произошла ошибка при инициализации приложения:',
                   style: TextStyle(
                     fontSize: 16,
-                    color: Colors.grey[700],
+                    color: Colors.grey,
                   ),
                   textAlign: TextAlign.center,
                 ),
@@ -593,9 +700,9 @@ class ErrorApp extends StatelessWidget {
                   ),
                   child: Text(
                     error,
-                    style: TextStyle(
+                    style: const TextStyle(
                       fontSize: 14,
-                      color: Colors.grey[800],
+                      color: Colors.black87,
                       fontFamily: 'monospace',
                     ),
                     textAlign: TextAlign.center,
@@ -604,8 +711,8 @@ class ErrorApp extends StatelessWidget {
                 const SizedBox(height: 32),
                 ElevatedButton(
                   onPressed: () {
-                    // Попробовать перезапустить приложение
-                    runApp(MyApp());
+                    // Перезапускаем приложение
+                    main();
                   },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.blue,

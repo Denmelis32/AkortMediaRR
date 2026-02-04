@@ -1,6 +1,11 @@
+// lib/core/utils/screen_constants.dart
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 class ScreenConstants {
+  // Флаг для определения веб-платформы
+  static bool get isWeb => kIsWeb;
+
   // Брейкпоинты экранов (Facebook style)
   static const double _mobileBreakpoint = 768.0;
   static const double _tabletBreakpoint = 1024.0;
@@ -16,21 +21,33 @@ class ScreenConstants {
   static const double cardMaxWidth = 680.0;
   static const double cardBorderRadius = 12.0;
 
-  // Определение типа устройства
+  // Определение типа устройства с учетом веб-платформы
   static bool isMobile(BuildContext context) {
+    // На вебе учитываем ширину окна
+    if (kIsWeb) {
+      return MediaQuery.of(context).size.width < _mobileBreakpoint;
+    }
     return MediaQuery.of(context).size.width < _mobileBreakpoint;
   }
 
   static bool isTablet(BuildContext context) {
     final width = MediaQuery.of(context).size.width;
+    // На вебе также учитываем ширину
     return width >= _mobileBreakpoint && width < _desktopBreakpoint;
   }
 
   static bool isDesktop(BuildContext context) {
+    // На вебе десктоп - это ширина больше десктоп брейкпоинта
     return MediaQuery.of(context).size.width >= _desktopBreakpoint;
   }
 
-  // Адаптивные отступы для контейнера (Facebook style)
+  // Для удобства - проверка на маленький экран (мобильный или веб с мобильной шириной)
+  static bool isSmallScreen(BuildContext context) {
+    return isMobile(context) ||
+        (kIsWeb && MediaQuery.of(context).size.width < _tabletBreakpoint);
+  }
+
+  // Адаптивные отступы для контейнера (Facebook style) с учетом веба
   static EdgeInsets getContainerPadding(BuildContext context) {
     final width = MediaQuery.of(context).size.width;
 
@@ -45,7 +62,7 @@ class ScreenConstants {
     }
   }
 
-  // Адаптивная ширина карточки
+  // Адаптивная ширина карточки с учетом веба
   static double getCardWidth(BuildContext context) {
     final width = MediaQuery.of(context).size.width;
 
@@ -54,7 +71,12 @@ class ScreenConstants {
     } else if (isTablet(context)) {
       return width * 0.85;
     } else {
-      return maxFeedWidth;
+      // На вебе и десктопе используем максимальную ширину
+      if (kIsWeb && width > _desktopBreakpoint * 1.5) {
+        // На очень широких экранах ограничиваем ширину
+        return maxFeedWidth;
+      }
+      return width > maxFeedWidth + 100 ? maxFeedWidth : width * 0.8;
     }
   }
 
@@ -124,10 +146,11 @@ class ScreenConstants {
     return 16.0;
   }
 
-  // Определение макета (Facebook-style)
+  // Определение макета (Facebook-style) с учетом веба
   static FacebookLayoutType getLayoutType(BuildContext context) {
     final width = MediaQuery.of(context).size.width;
 
+    // На вебе всегда учитываем фактическую ширину окна
     if (width < _mobileBreakpoint) {
       return FacebookLayoutType.mobile; // Нижняя навигация
     } else if (width < _desktopBreakpoint) {
@@ -140,12 +163,12 @@ class ScreenConstants {
   // Новый метод для отступов новостной ленты (ИСПРАВЛЕННЫЙ)
   static EdgeInsets getNewsFeedPadding(BuildContext context) {
     final width = MediaQuery.of(context).size.width;
-    final mobile = isMobile(context); // Другое имя переменной
-    final desktop = isDesktop(context); // Другое имя переменной
+    final isMobileDevice = isMobile(context);
+    final isDesktopDevice = isDesktop(context);
 
-    if (mobile) {
+    if (isMobileDevice) {
       return const EdgeInsets.symmetric(horizontal: 0);
-    } else if (desktop) {
+    } else if (isDesktopDevice) {
       final sidePadding = (width - maxFeedWidth) / 2;
       return EdgeInsets.symmetric(
         horizontal: sidePadding > 24.0 ? sidePadding : 24.0,
@@ -153,6 +176,60 @@ class ScreenConstants {
     } else {
       return const EdgeInsets.symmetric(horizontal: 24.0);
     }
+  }
+
+  // Дополнительные методы для веб-платформы
+
+  // Оптимальная ширина для веб-приложения
+  static double getOptimalWebWidth(BuildContext context) {
+    final width = MediaQuery.of(context).size.width;
+
+    if (width < _mobileBreakpoint) {
+      return width - 32; // Для мобильных веб
+    } else if (width < _desktopBreakpoint) {
+      return width * 0.9; // Для планшетов веб
+    } else {
+      // Для десктоп веб - ограничиваем максимальную ширину
+      return width > 1400 ? 1200 : width * 0.85;
+    }
+  }
+
+  // Специальные отступы для веб-приложения
+  static EdgeInsets getWebSpacing(BuildContext context) {
+    if (kIsWeb) {
+      final width = MediaQuery.of(context).size.width;
+
+      if (width < _mobileBreakpoint) {
+        return const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0);
+      } else if (width < _desktopBreakpoint) {
+        return const EdgeInsets.symmetric(horizontal: 32.0, vertical: 16.0);
+      } else {
+        return const EdgeInsets.symmetric(horizontal: 48.0, vertical: 20.0);
+      }
+    }
+
+    // Для нативных приложений используем стандартные отступы
+    return getFacebookSpacing(context);
+  }
+
+  // Определяем, нужно ли показывать десктопную версию на вебе
+  static bool shouldShowDesktopLayout(BuildContext context) {
+    // На вебе показываем десктопную версию только на широких экранах
+    if (kIsWeb) {
+      return MediaQuery.of(context).size.width >= _desktopBreakpoint;
+    }
+    // В нативных приложениях используем стандартную логику
+    return isDesktop(context);
+  }
+
+  // Максимальная ширина контента для веба (чтобы не растягивалось бесконечно)
+  static double getWebMaxContentWidth(BuildContext context) {
+    if (kIsWeb) {
+      final width = MediaQuery.of(context).size.width;
+      // Ограничиваем максимальную ширину для лучшего UX
+      return width > 1600 ? 1400 : (width > 1200 ? 1100 : width * 0.9);
+    }
+    return maxContentWidth;
   }
 }
 
